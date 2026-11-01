@@ -1,0 +1,13 @@
+bin/
+target/
+.git/
+.venv*/
+node_modules/
+ml/artifacts/
+ml/__pycache__/
+demo-recordings/
+docs/
+tests/
+*.log
+.vscode/
+.idea/

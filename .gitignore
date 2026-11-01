@@ -1,8 +1,51 @@
+# Build output
 target/
 .mvn/wrapper/maven-wrapper.jar
 *.class
-*.log
+
+# IDE build mirror (Eclipse); regenerated, not source
+bin/
+
+# Editors and OS
 .idea/
 *.iml
 .vscode/
 .DS_Store
+Thumbs.db
+
+# Logs and local databases
+*.log
+*.mv.db
+*.trace.db
+
+# Local secrets / environment
+.env
+.env.*
+# Safe, secret-free example configuration may be committed
+!.env.example
+!.env.sample
+!*.example
+!*.sample
+application-local.properties
+application-secret*.properties
+*.pem
+*.key
+*.p12
+*.jks
+*.pfx
+
+# JavaScript tooling (temporary Playwright etc.)
+node_modules/
+
+# Python environments and caches
+.venv/
+.venv-ml/
+__pycache__/
+ml/artifacts/
+
+# Browser test artifacts and generated recordings
+test-results/
+playwright-report/
+demo-recordings/
+*.webm
+*.mp4
