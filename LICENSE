@@ -1,0 +1,88 @@
+OfflinePay — licensing
+
+This repository combines two kinds of material, and they are NOT under the same terms.
+Please read both parts. Details and rationale are in docs/ATTRIBUTION.md.
+
+======================================================================
+PART 1 — MIT License (scoped)
+======================================================================
+
+Scope: this MIT License applies only to the material authored for OfflinePay by
+Saurabh Dwadash Shreni, i.e. every file in this repository EXCEPT the files listed
+in PART 2. That includes, among others, the new Java classes and tests, the dashboard
+script (dashboard.js), the ml/ directory, the scripts/ and tests/ directories, the
+Docker and Railway configuration, README.md and the documentation written for this
+project.
+
+MIT License
+
+Copyright (c) 2026 Saurabh Dwadash Shreni
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+======================================================================
+PART 2 — Material NOT covered by the MIT License above
+======================================================================
+
+A. Files inherited from the original project
+   https://github.com/perryvegehan/UPI_Without_Internet (commit 7fb81c0), which have
+   since been modified for OfflinePay:
+
+     pom.xml
+     src/main/java/com/demo/upimesh/UpiMeshApplication.java
+     src/main/java/com/demo/upimesh/config/AppConfig.java
+     src/main/java/com/demo/upimesh/controller/ApiController.java
+     src/main/java/com/demo/upimesh/controller/DashboardController.java
+     src/main/java/com/demo/upimesh/crypto/HybridCryptoService.java
+     src/main/java/com/demo/upimesh/crypto/ServerKeyHolder.java
+     src/main/java/com/demo/upimesh/model/Account.java
+     src/main/java/com/demo/upimesh/model/AccountRepository.java
+     src/main/java/com/demo/upimesh/model/MeshPacket.java
+     src/main/java/com/demo/upimesh/model/PaymentInstruction.java
+     src/main/java/com/demo/upimesh/model/Transaction.java
+     src/main/java/com/demo/upimesh/model/TransactionRepository.java
+     src/main/java/com/demo/upimesh/service/BridgeIngestionService.java
+     src/main/java/com/demo/upimesh/service/DemoService.java
+     src/main/java/com/demo/upimesh/service/IdempotencyService.java
+     src/main/java/com/demo/upimesh/service/MeshSimulatorService.java
+     src/main/java/com/demo/upimesh/service/SettlementService.java
+     src/main/java/com/demo/upimesh/service/VirtualDevice.java
+     src/main/resources/application.properties
+     src/main/resources/templates/dashboard.html
+     src/test/java/com/demo/upimesh/IdempotencyConcurrencyTest.java
+
+   The original project carries no formal license. Its README states: "Demo code,
+   no license. Use it however you want for learning." That statement is reproduced
+   in docs/ORIGINAL_README.md. This repository does not grant a license to these
+   files and does not relicense them under MIT; they remain subject to whatever
+   terms the original author has actually granted. Anyone who needs more than
+   learning use should confirm the position with the original author.
+
+B. docs/ORIGINAL_README.md — a verbatim copy of the original project's README,
+   kept for attribution. Copyright remains with its author.
+
+C. Third-party files, under their own licenses:
+     mvnw, mvnw.cmd, .mvn/wrapper/maven-wrapper.properties
+       Apache Maven Wrapper (Apache License 2.0)
+   Dependencies resolved at build time (Spring Boot, H2, Jackson, and the Python
+   packages named in ml/requirements.txt) are not included in this repository and
+   remain under their own licenses; see docs/ATTRIBUTION.md.
+
+OfflinePay is an educational simulator. This licensing text is a good-faith
+description of the repository, not legal advice.

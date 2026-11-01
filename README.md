@@ -1,405 +1,177 @@
-# UPI Offline Mesh — Demo
+# OfflinePay — Offline Payment Network Simulator
 
-A Spring Boot backend that demonstrates **offline UPI payments routed through a Bluetooth-style mesh network**. You're in a basement with zero connectivity. You send your friend ₹500. Your phone encrypts the payment, broadcasts it to nearby phones, and the packet hops device-to-device until *some* phone walks outside, gets 4G, and silently uploads it to this backend. The backend decrypts, deduplicates, and settles.
+> **OfflinePay is an educational network and payment simulator. It does not connect to UPI, banks, real payment rails, or financial institutions. It cannot transfer real money and must not be used for actual financial transactions.**
 
-This repo is the **server side** of that system, plus a software simulator of the mesh so you can demo the whole flow on a single laptop without any real Bluetooth hardware.
+![OfflinePay dashboard](docs/images/dashboard-overview.png)
 
----
+OfflinePay simulates how a payment instruction could travel from a sender with no internet, through nearby phones, to a phone that does have connectivity (a *bridge*), and finally be settled **exactly once** by a backend. It runs entirely in one Spring Boot process with an in-memory database and a browser dashboard, so the whole flow can be demonstrated on a laptop.
 
-## Table of Contents
+- **Repository:** [github.com/saurabhshreni-cmyk/OfflinePay](https://github.com/saurabhshreni-cmyk/OfflinePay)
+- **Demo video:** _link pending: the recording is being uploaded and will be linked here_
+- **Hosted application:** _not deployed yet (deployment pending — see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md))_
 
-1. [What this demo proves](#what-this-demo-proves)
-2. [How to run it](#how-to-run-it)
-3. [The demo flow (step by step)](#the-demo-flow-step-by-step)
-4. [Architecture](#architecture)
-5. [The three hard problems and how they're solved](#the-three-hard-problems-and-how-theyre-solved)
-6. [File-by-file walkthrough](#file-by-file-walkthrough)
-7. [API reference](#api-reference)
-8. [Tests](#tests)
-9. [What's NOT real (and what would change for production)](#whats-not-real-and-what-would-change-for-production)
-10. [Honest limitations of the concept](#honest-limitations-of-the-concept)
+## Problem statement
 
----
+If a sender is offline, the payment has to be carried by untrusted intermediaries and may arrive late, repeatedly, or through several bridges at the same moment. The backend must keep the instruction confidential, check that it really came from the sender, reject stale or forged copies, and never debit twice. The sender's available funds cannot be proven while offline, so a payment may later be `REJECTED`. OfflinePay demonstrates these mechanics in a safe simulation.
 
-## What this demo proves
+## Goals
 
-The system shows three things working end to end:
+- Show a complete offline-to-settled payment lifecycle end to end
+- Demonstrate duplicate, replay, tamper, stale and insufficient-funds handling with tests, not just prose
+- Keep the ML component honest: advisory only, clearly labelled, evidence limited to synthetic data
+- Be runnable and verifiable by a stranger from a clean clone
 
-1. **A payment can travel from sender to backend through untrusted intermediaries** without any of them being able to read or tamper with it. (Hybrid RSA + AES-GCM encryption.)
-2. **Even if the same payment reaches the backend simultaneously through multiple bridge nodes, it settles exactly once.** (Idempotency via atomic compare-and-set on the ciphertext hash.)
-3. **A tampered or replayed packet is rejected** before it touches the ledger.
+## Key features
 
-You'll see all three in the dashboard.
-
----
-
-## How to run it
-
-### Prerequisites
-
-- **JDK 17 or newer** installed and on PATH (or `JAVA_HOME` set). Check with `java -version`.
-- That's it. No database, no Redis, no Maven (the wrapper handles it). Just Java.
-
-### Run on Windows
-
-Open a terminal in the project folder and run:
-
-```cmd
-mvnw.cmd spring-boot:run
-```
-
-The first run downloads Maven (~10 MB) and all dependencies (~80 MB) — give it a couple of minutes. Subsequent runs start in a few seconds.
-
-### Run on Mac/Linux
-
-```bash
-./mvnw spring-boot:run
-```
-
-### Open the dashboard
-
-Once you see `Started UpiMeshApplication in X.XXX seconds`, open:
-
-**http://localhost:8080**
-
-You'll get a dark dashboard with everything you need to drive the demo.
-
-### Stop the server
-
-`Ctrl+C` in the terminal.
-
-### Run the tests
-
-```cmd
-mvnw.cmd test
-```
-
-The interesting one is `IdempotencyConcurrencyTest` — it fires three threads delivering the same packet simultaneously and asserts that exactly one settles.
-
----
-
-## The demo flow (step by step)
-
-The dashboard has four buttons that walk through the full pipeline. The intended sequence:
-
-### Step 1 — Compose a payment
-
-Choose sender, receiver, amount, PIN. Click **"📤 Inject into Mesh"**.
-
-**What actually happens on the backend:**
-- The server pretends to be the sender's phone.
-- It builds a `PaymentInstruction` with a unique nonce and current timestamp.
-- It encrypts that with the server's RSA public key (using hybrid encryption — see below).
-- It wraps the ciphertext in a `MeshPacket` with a TTL of 5.
-- It hands the packet to `phone-alice`, an offline virtual device.
-
-You'll see `phone-alice` now holds 1 packet.
-
-### Step 2 — Run gossip rounds
-
-Click **"🔄 Run Gossip Round"**. Then click it again.
-
-Each round, every device that holds a packet broadcasts it to every other device within "Bluetooth range" (which, in our simulator, means everyone). TTL decrements per hop.
-
-After 1 round: every device holds the packet. After 2 rounds: still every device — TTL is just lower.
-
-In the real system this would happen organically as people walk past each other in the basement.
-
-### Step 3 — Bridge node walks outside
-
-Click **"📡 Bridges Upload to Backend"**.
-
-`phone-bridge` is the only device with `hasInternet=true`. The dashboard simulates that phone walking outside and getting 4G. It POSTs every packet it holds to `/api/bridge/ingest`.
-
-The backend pipeline runs:
-1. Hash the ciphertext (`SHA-256`).
-2. Try to claim the hash in the idempotency cache.
-3. If claimed: decrypt with the server's RSA private key.
-4. Verify freshness (signedAt within 24 hours).
-5. Run the debit/credit in a single DB transaction.
-
-Watch the **Account Balances** table — money has moved. Watch the **Transaction Ledger** — a new row appears.
-
-### Step 4 — Demonstrate idempotency (the killer feature)
-
-Reset the mesh. Inject a single packet. Run gossip 2 times. Now **all 5 devices hold the same packet, including multiple bridges in a more complex setup**.
-
-To really see idempotency in action, modify `MeshSimulatorService.java` to seed multiple bridge devices, or just:
-
-1. Click "Inject" once.
-2. Click "Gossip" twice.
-3. Click "Flush Bridges" — only `phone-bridge` is a bridge in the default seed, so just one upload happens.
-
-To exercise the *concurrent duplicate* case properly, run the test:
-```cmd
-mvnw.cmd test -Dtest=IdempotencyConcurrencyTest#singlePacketDeliveredByThreeBridgesSettlesExactlyOnce
-```
-
-This test creates one packet, fires 3 threads at `BridgeIngestionService.ingest()` simultaneously, and verifies that exactly one settles, two are dropped as duplicates, and the sender is debited exactly once.
-
----
+- Hybrid encryption (RSA-OAEP + AES-GCM) with mandatory Ed25519 sender signatures
+- Freshness window, canonical-ciphertext replay protection, persisted packet-hash lookup, optimistic account locking
+- Serialized settlement: concurrent payments from one account all settle exactly once; a settlement that fails to commit releases its duplicate claim so redelivery can retry
+- Insufficient funds produce a `REJECTED` ledger row with unchanged balances
+- Five virtual phones with gossip propagation, node connect/disconnect and per-node internet controls
+- Dashboard with summary metrics, payment flow, account balances, bridge delivery history, newest-first ledger pages of 20 with server-side status/account filters, and a read-only transaction detail dialog
+- Observed-topology panel (arrows = packet copies made in the latest gossip round) with a text equivalent
+- Advisory fraud-risk preview from a small model trained on synthetic data
+- Hosting groundwork: `/health`, optional rate limit and request-size cap, optional periodic sandbox reset, Dockerfile and Railway config
 
 ## Architecture
 
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                         SENDER PHONE (offline)                          │
-│  PaymentInstruction { sender, receiver, amount, pinHash, nonce, time }  │
-│              │                                                          │
-│              ▼ encrypt with server's RSA public key                     │
-│   MeshPacket { packetId, ttl, createdAt, ciphertext }                   │
-└──────────────────────────────────────┬──────────────────────────────────┘
-                                       │ Bluetooth gossip
-                                       ▼
-        ┌─────────┐  hop   ┌─────────┐  hop   ┌─────────┐
-        │stranger1│ ─────▶ │stranger2│ ─────▶ │ bridge  │ ◀── walks outside
-        └─────────┘        └─────────┘        └────┬────┘     gets 4G
-                                                   │
-                                                   ▼ HTTPS POST
-┌─────────────────────────────────────────────────────────────────────────┐
-│                     SPRING BOOT BACKEND (this project)                  │
-│                                                                         │
-│  /api/bridge/ingest                                                     │
-│       │                                                                 │
-│       ▼                                                                 │
-│  [1] hash ciphertext (SHA-256)                                          │
-│       │                                                                 │
-│       ▼                                                                 │
-│  [2] IdempotencyService.claim(hash)  ◀── atomic putIfAbsent (≈ Redis    │
-│       │                                  SETNX). Duplicates rejected    │
-│       │                                  here, before any work.         │
-│       ▼                                                                 │
-│  [3] HybridCryptoService.decrypt(ciphertext)                            │
-│       │       (RSA-OAEP unwraps AES key, AES-GCM decrypts payload       │
-│       │        AND verifies the auth tag — tampering = exception)       │
-│       ▼                                                                 │
-│  [4] Freshness check: signedAt within last 24h                          │
-│       │                                                                 │
-│       ▼                                                                 │
-│  [5] SettlementService.settle()                                         │
-│       @Transactional: debit sender, credit receiver, write ledger       │
-│       @Version on Account = optimistic locking (defense in depth)       │
-└─────────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+    UI["Dashboard<br/>dashboard.html + dashboard.js"] -->|REST| API["ApiController<br/>RiskPreviewController<br/>HealthController"]
+    API --> DEMO["DemoService<br/>(simulated sender phone)"]
+    DEMO --> MESH["MeshSimulatorService<br/>5 virtual devices"]
+    MESH -->|bridge uploads| ING["BridgeIngestionService"]
+    ING --> CRYPTO["Decrypt + Ed25519 verify<br/>+ freshness"]
+    CRYPTO --> DUP["Persisted-hash check<br/>+ idempotency claim"]
+    DUP --> SET["SettlementService<br/>(one transaction)"]
+    SET --> DB[("H2 in-memory<br/>accounts + ledger")]
+    API -.advisory only.-> RISK["RiskModelService<br/>ml/model.json"]
 ```
 
----
+More detail: [docs/PROJECT_ARCHITECTURE.md](docs/PROJECT_ARCHITECTURE.md).
 
-## The three hard problems and how they're solved
+## Technology stack
 
-### Problem 1: Untrusted intermediates
+Java 17 source level (tested on JDK 21), Spring Boot 3.3.5 (Web, Thymeleaf, Data JPA, Validation), H2, Maven Wrapper 3.9.9, plain browser JavaScript and CSS (no framework, system fonts), Node.js for frontend tests and scripts (no npm dependencies), Python with scikit-learn for offline model training and tests only (Java performs inference from the exported JSON), JUnit 5, Docker for optional hosting.
 
-A random stranger's phone is carrying your transaction. How do you stop them from reading the amount or changing it?
+## Payment workflow
 
-**Solution: Hybrid encryption (RSA-OAEP + AES-GCM).**
-
-The sender encrypts the payload with the server's public key. Only the server holds the private key, so intermediates see opaque ciphertext.
-
-But RSA can only encrypt small data (~245 bytes for a 2048-bit key), and our payload is JSON that could exceed that. So we use the standard hybrid pattern:
-
-1. Generate a fresh AES-256 key for *this packet*.
-2. Encrypt the JSON with **AES-256-GCM** (fast + authenticated).
-3. Encrypt just the AES key with **RSA-OAEP**.
-4. Concatenate: `[256 bytes RSA-encrypted AES key][12 bytes IV][AES ciphertext + 16-byte GCM tag]`.
-
-**Why GCM specifically?** It's authenticated encryption. If an intermediate flips one bit anywhere in the ciphertext, decryption throws an exception — the GCM tag won't verify. The server cannot be tricked into processing tampered data.
-
-This is the same scheme TLS uses. See `HybridCryptoService.java`.
-
-### Problem 2: The duplicate-storm
-
-Three bridge nodes hold the same packet. They all walk outside at the same instant. They all POST to `/api/bridge/ingest` within milliseconds of each other. If you naively process all three, the sender is debited ₹1500 instead of ₹500.
-
-**Solution: Atomic compare-and-set on the ciphertext hash.**
-
-The very first thing the server does on receiving a packet is compute `SHA-256(ciphertext)` and try to "claim" that hash:
-
-```java
-// IdempotencyService.java
-Instant prev = seen.putIfAbsent(packetHash, now);
-return prev == null;  // true = first claimer, false = duplicate
+```mermaid
+sequenceDiagram
+    participant S as Sender phone (simulated)
+    participant M as Mesh (virtual phones)
+    participant B as Bridge phone (has internet)
+    participant X as Backend
+    S->>S: build instruction, encrypt (RSA-OAEP + AES-GCM), sign (Ed25519)
+    S->>M: inject packet
+    M->>M: gossip rounds copy the packet to other phones
+    B->>X: upload held packets (in parallel)
+    X->>X: decrypt, verify signature, check freshness
+    X->>X: claim packet hash (duplicates dropped)
+    X->>X: one DB transaction: debit, credit, ledger row
+    X-->>B: SETTLED / REJECTED / DUPLICATE_DROPPED / INVALID
 ```
 
-`ConcurrentHashMap.putIfAbsent` is atomic. Even if 100 threads call it at the exact same nanosecond, exactly one returns `null` (the first claimer) and the rest return the existing entry. Only the first claimer proceeds to decrypt and settle. The rest are short-circuited as `DUPLICATE_DROPPED`.
+## Security mechanisms
 
-**Why hash the ciphertext, not the packetId or the cleartext?**
-- `packetId` can be rewritten by a malicious intermediate. Two copies of the same payment could have different packetIds. Bad key.
-- The cleartext requires decryption first. We want to dedupe *before* spending CPU on RSA.
-- The ciphertext is authenticated by GCM, so any tampering is detectable on decrypt. Two legitimate deliveries of the same payment have byte-identical ciphertexts (AES is deterministic for a given key+IV+plaintext, and the same packet means the same key+IV+plaintext).
+| Mechanism | What it does |
+| --- | --- |
+| RSA-OAEP + AES-256-GCM | Relays see opaque ciphertext; any bit flip fails authentication |
+| Ed25519 sender signature | Proves a packet came from the simulated sender's key; checked **before** the duplicate key is claimed, so a forged packet cannot block a real one |
+| Freshness window | Packets older than 24 h or more than 5 min in the future are rejected |
+| Replay / duplicate protection | SHA-256 over decoded ciphertext, an in-memory claim, and a unique database index on the packet hash |
+| Atomic settlement | Debit, credit and ledger row in one transaction; optimistic locking on accounts; settlements are serialized per process |
+| Failure policy | If a settlement does not commit, its claim is released so a redelivery can succeed |
+| Safe defaults | Binds to `127.0.0.1`, H2 console off, ledger responses omit the internal packet hash, error messages carry no stack traces |
 
-In production this `ConcurrentHashMap` becomes Redis: `SET key NX EX 86400`. Same semantics, distributed across replicas.
+**Limits:** the simulator does not authenticate the human using the dashboard, the demo PIN is not a real credential, and keys and data are ephemeral. See [docs/SECURITY.md](docs/SECURITY.md). Do not expose a copy you care about to the internet.
 
-There's also a defense-in-depth fallback: `transactions.packet_hash` has a unique index. If the cache layer ever fails and two settlements somehow try to write the same hash, the database rejects the second one.
+## Mesh and gossip simulation
 
-### Problem 3: Replay attacks
+Five in-process virtual phones (`phone-alice`, `phone-stranger1–3`, `phone-bridge`) form an all-to-all network. Each gossip round copies packets held by connected phones to the other connected phones and decrements TTL. Only the bridge has internet by default; nodes can be disconnected and internet toggled from the dashboard. The **topology panel shows observed gossip copies from the latest round, not complete payment routes or physical links.**
 
-An attacker who captured a ciphertext weeks ago could replay it whenever convenient.
+## Dashboard features
 
-**Solution: Two layers.**
+Summary metrics · three-step payment flow · account balances · mesh device controls · observed topology with text equivalent · ledger with server-wide filters, pagination and detail dialog · bridge delivery history · activity log · loading, empty and error states · keyboard-operable controls with visible focus · responsive from phone to desktop.
 
-1. **Inside the encrypted payload**, the sender includes `signedAt` (epoch millis). The server rejects any packet older than 24 hours. The attacker can't change `signedAt` without breaking the GCM tag.
-2. **Inside the encrypted payload**, the sender includes a **nonce** (UUID). Even if Alice legitimately sends Bob ₹100 twice, the nonces differ → ciphertexts differ → hashes differ → both settle. But a *replay* of one specific signed packet is byte-identical, so the idempotency cache catches it.
+| Ledger and detail | Observed topology |
+| --- | --- |
+| ![Ledger](docs/images/ledger-and-detail.png) | ![Topology](docs/images/topology.png) |
 
-See `BridgeIngestionService.java` for the freshness check.
+Mobile layout: [docs/images/mobile.png](docs/images/mobile.png)
 
----
+## ML component and its limitations
 
-## File-by-file walkthrough
+A logistic-regression model over three features (`amount`, `balance_ratio`, `recent_count`) is trained in Python on **synthetic** data and exported to `ml/model.json`. **Preview advisory AI risk** shows a score and category; it never sends a payment and has no path into settlement. On the held-out **synthetic** set recall is **28.6%** (64 of 224 positives), so a low score is not a safety guarantee. There is only synthetic-data evidence; nothing here demonstrates real-world fraud-detection effectiveness. See [ml/README.md](ml/README.md).
 
-```
-upi-offline-mesh/
-├── pom.xml                                  Maven build, Spring Boot 3.3, Java 17
-├── mvnw, mvnw.cmd                           Maven wrapper (no install needed)
-├── README.md                                this file
-└── src/main/
-    ├── resources/
-    │   ├── application.properties           H2 in-memory DB, port 8080, TTLs
-    │   └── templates/dashboard.html         The interactive demo UI
-    └── java/com/demo/upimesh/
-        ├── UpiMeshApplication.java          Spring Boot main class
-        │
-        ├── model/                           ── Domain layer
-        │   ├── Account.java                 JPA entity. @Version = optimistic lock
-        │   ├── AccountRepository.java       Spring Data JPA
-        │   ├── Transaction.java             Settled-tx ledger. unique idx on packetHash
-        │   ├── TransactionRepository.java   Spring Data JPA
-        │   ├── MeshPacket.java              Wire format. Outer fields readable, ciphertext opaque
-        │   └── PaymentInstruction.java      Decrypted payload (sender/receiver/amount/nonce/time)
-        │
-        ├── crypto/                          ── Cryptography layer
-        │   ├── ServerKeyHolder.java         Generates RSA-2048 keypair on startup
-        │   └── HybridCryptoService.java     RSA-OAEP + AES-256-GCM encrypt/decrypt + ciphertext hash
-        │
-        ├── service/                         ── Business logic
-        │   ├── DemoService.java             Seeds accounts, simulates a sender phone
-        │   ├── VirtualDevice.java           One simulated phone in the mesh
-        │   ├── MeshSimulatorService.java    Gossip protocol across virtual devices
-        │   ├── IdempotencyService.java      ConcurrentHashMap = JVM-local Redis SETNX
-        │   ├── SettlementService.java       @Transactional debit + credit + ledger insert
-        │   └── BridgeIngestionService.java  THE pipeline: hash → claim → decrypt → freshness → settle
-        │
-        ├── controller/                      ── HTTP layer
-        │   ├── ApiController.java           All REST endpoints
-        │   └── DashboardController.java     Serves the dashboard HTML at /
-        │
-        └── config/
-            └── AppConfig.java               @EnableScheduling for cache eviction
+## Installation requirements
 
-src/test/java/com/demo/upimesh/
-└── IdempotencyConcurrencyTest.java          The 3-bridges-at-once test + tamper test
+- JDK 17 or newer (tested with 21)
+- Node.js, any recent LTS (frontend tests and scripts; tested with 24)
+- Python only for the ML experiment (tested with 3.12.7; pinned in `ml/requirements.txt`; newer interpreters such as 3.14 may lack wheels for the pinned versions — not tested)
+- Maven is provided by the wrapper (first run downloads Maven and dependencies)
+
+## Setup
+
+```powershell
+git clone https://github.com/saurabhshreni-cmyk/OfflinePay.git
+cd OfflinePay
+# optional, ML tests only
+python -m venv .venv-ml
+.\.venv-ml\Scripts\python.exe -m pip install -r ml/requirements.txt
 ```
 
----
+On macOS/Linux use `sh ./mvnw` and `.venv-ml/bin/python`. These Unix commands have not been tested.
 
-## API reference
+## Running the simulator
 
-| Method | Path | What it does |
-|---|---|---|
-| GET | `/` | Dashboard HTML |
-| GET | `/api/server-key` | Server's RSA public key (base64) |
-| GET | `/api/accounts` | All accounts and balances |
-| GET | `/api/transactions` | Last 20 transactions |
-| GET | `/api/mesh/state` | Current state of every virtual device |
-| POST | `/api/demo/send` | Simulate sender phone — encrypt + inject packet |
-| POST | `/api/mesh/gossip` | Run one round of gossip across the mesh |
-| POST | `/api/mesh/flush` | Bridges with internet upload to backend (parallel) |
-| POST | `/api/mesh/reset` | Clear mesh + idempotency cache |
-| POST | `/api/bridge/ingest` | **The production endpoint.** Real bridges POST here |
-| GET | `/h2-console` | Browse the in-memory database |
+Run from the repository root so `ml/model.json` is found:
 
-H2 console login: JDBC URL `jdbc:h2:mem:upimesh`, username `sa`, no password.
-
-### Request format for `/api/bridge/ingest`
-
-```http
-POST /api/bridge/ingest
-Content-Type: application/json
-X-Bridge-Node-Id: phone-bridge-42
-X-Hop-Count: 3
-
-{
-  "packetId": "550e8400-e29b-41d4-a716-446655440000",
-  "ttl": 2,
-  "createdAt": 1730000000000,
-  "ciphertext": "base64-encoded-RSA-and-AES-blob"
-}
+```powershell
+.\mvnw.cmd spring-boot:run
+# open http://127.0.0.1:8080
 ```
 
-Response:
-```json
-{
-  "outcome": "SETTLED",                     // or "DUPLICATE_DROPPED" or "INVALID"
-  "packetHash": "a3f8c9...",
-  "reason": null,                            // populated on INVALID
-  "transactionId": 42                        // populated on SETTLED
-}
+Packaged run (build first; Windows locks a running JAR):
+
+```powershell
+.\mvnw.cmd -B -ntp package
+java -jar target/upi-offline-mesh-0.0.1-SNAPSHOT.jar
 ```
 
----
+A rehearsed 4-minute walkthrough and a seed script that creates a second ledger page are in [docs/DEMO.md](docs/DEMO.md). Hosting notes: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-## Tests
+## Running tests
 
-Run all tests:
+```powershell
+.\mvnw.cmd -B -ntp test
+node --test tests/dashboard.test.cjs
+.\.venv-ml\Scripts\python.exe -m unittest discover -s ml -p 'test_*.py' -v
+# against a running local app:
+node tests/runtime-smoke.cjs http://127.0.0.1:8080
 ```
-mvnw.cmd test
-```
 
-The three included tests:
+What is and is not covered: [docs/PHASE7_RELIABILITY_MATRIX.md](docs/PHASE7_RELIABILITY_MATRIX.md). Browser checks: [docs/UI_VALIDATION.md](docs/UI_VALIDATION.md).
 
-- **`encryptDecryptRoundTrip`** — sanity-check that hybrid encryption is symmetric.
-- **`tamperedCiphertextIsRejected`** — flip a byte in the ciphertext, verify that `BridgeIngestionService` returns `INVALID` instead of crashing or settling.
-- **`singlePacketDeliveredByThreeBridgesSettlesExactlyOnce`** — the headline test. Three threads, one packet, simultaneous delivery. Asserts exactly one `SETTLED`, two `DUPLICATE_DROPPED`, and that the sender's balance changed by exactly the amount once.
+## Original project and attribution
 
----
-
-## What's NOT real (and what would change for production)
-
-This is a teaching demo. To make it production-grade you'd swap these things:
-
-| What's in the demo | What it would be in production |
-|---|---|
-| H2 in-memory DB | PostgreSQL / MySQL with replicas |
-| `ConcurrentHashMap` for idempotency | Redis with `SET NX EX` |
-| RSA keypair regenerated on every startup | Private key in HSM (AWS KMS, HashiCorp Vault). Public key cached on devices. |
-| Server-side `DemoService.createPacket()` | Same code running on Android, in a Kotlin port |
-| Software-simulated mesh (`MeshSimulatorService`) | Real BLE GATT or Wi-Fi Direct between phones |
-| One settlement service that owns the ledger | Integration with NPCI / a real bank core |
-| No auth on `/api/bridge/ingest` | Mutual TLS or signed bridge-node certificates |
-| In-memory accounts seeded on startup | Real KYC'd users, real VPAs, real PIN verification against the bank |
-| H2 console exposed | Disabled |
-| No rate limiting | Per-bridge-node rate limit, per-sender velocity check |
-| Logs to console | Structured logs to a SIEM, alerts on `INVALID` spikes |
-
-The cryptography and idempotency code is essentially production-shaped. The infrastructure around it is what changes.
-
----
-
-## Honest limitations of the concept
-
-I want this README to be useful to you when someone reviews the project, so let's be straight about what this design **does not** solve. These are not implementation bugs — they're inherent to "no internet, anywhere in the chain":
-
-1. **The receiver has no way to verify the sender has the funds.** When sender hands receiver a phone showing "₹500 sent," it's an IOU, not a settled payment. If the sender's account is empty when the packet finally reaches the backend, the settlement will be `REJECTED` and the receiver is out ₹500 with no recourse. *This is why real offline UPI (UPI Lite) uses a pre-funded hardware-backed wallet* — to give cryptographic proof of available funds offline.
-2. **A malicious sender can double-spend offline.** With ₹500 in their account, they could send a packet to Bob in basement A, walk to basement B, and send another ₹500 to Carol. Whichever packet hits the backend first wins; the other gets `REJECTED`. Same root cause as #1.
-3. **Bluetooth in real life is hard.** Background BLE on Android is heavily throttled since Android 8. iOS peripheral mode is locked down. Two strangers' phones reliably forming a GATT connection while the apps aren't actively open is genuinely difficult and a lot of energy. This demo skips that problem entirely by simulating the mesh.
-4. **Privacy / liability.** A stranger carries your encrypted transaction packet on their phone. They can't read it, but its existence is metadata. In a real deployment you'd want to think about regulatory disclosures and what happens if a device is seized.
-
-For a college / portfolio project: name the concept honestly as **"mesh-routed deferred settlement"** rather than "real-time offline UPI," and you'll have a much stronger pitch. The cryptography and idempotency work here is real engineering and worth showing off.
-
----
-
-## Troubleshooting
-
-**`java: command not found`** — Install JDK 17+. On Windows, `winget install EclipseAdoptium.Temurin.17.JDK` or download from adoptium.net.
-
-**Port 8080 already in use** — Change `server.port` in `application.properties`.
-
-**First `mvnw.cmd` run hangs for a long time** — It's downloading Maven (~10 MB) then dependencies (~80 MB). Give it 2–3 minutes on a normal connection. After that, startup is ~5 seconds.
-
-**`mvnw.cmd : The term 'mvnw.cmd' is not recognized`** — On PowerShell you need to prefix with `.\`: `.\mvnw.cmd spring-boot:run`.
-
-**Tests fail intermittently** — The concurrency test is timing-sensitive. If it ever flakes, run it 3x; if it consistently fails on your hardware, file the actual failure output.
-
----
+OfflinePay builds upon the educational demo [perryvegehan/UPI_Without_Internet](https://github.com/perryvegehan/UPI_Without_Internet) (Git author Pratyush Narain). OfflinePay substantially extends it — signed packets, replay and failure handling, a redesigned dashboard, the ML preview, tests and tooling. The original README is preserved in [docs/ORIGINAL_README.md](docs/ORIGINAL_README.md); the split between inherited and new work is in [docs/ATTRIBUTION.md](docs/ATTRIBUTION.md).
 
 ## License
 
-Demo code, no license. Use it however you want for learning.
+The material authored for OfflinePay is licensed under the **MIT License**, copyright © 2026 Saurabh Dwadash Shreni. **The 22 source files inherited from the original project are not relicensed**; the original has no formal license and says only "Demo code, no license. Use it however you want for learning." So this repository is **not** wholly MIT. The exact scope is in [LICENSE](LICENSE).
+
+## Known limitations
+
+- Simulation only: no real UPI, bank, human authentication or Bluetooth; the mesh is in-process and all-to-all
+- Keys, accounts, ledger and replay protection are in memory and reset on restart
+- Dashboard controls are unauthenticated and the demo PIN is not a real credential
+- ML evidence is synthetic only (28.6% held-out recall); output is advisory
+- No complete packet routes; the topology shows observed gossip copies only
+- Windows Narrator announcements remain **unverified** (no screen-reader session was observed)
+- Settlement is serialized within one process; multi-instance deployment would need database-level locking
+- Hosted deployment is not validated; a hosted copy would be one shared sandbox with no per-visitor isolation
+
+## Future scope
+
+Per-visitor sandbox sessions; persisted keys and ledger with an explicit recovery policy; real gossip protocol over a transport abstraction; richer, validated fraud features and real evaluation data; observable screen-reader testing; CI pipeline.
