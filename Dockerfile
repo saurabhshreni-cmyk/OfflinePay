@@ -5,7 +5,8 @@ FROM eclipse-temurin:21-jdk AS build
 WORKDIR /src
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
-RUN sh mvnw -B -ntp -q dependency:go-offline
+# Tolerate a Windows (CRLF) checkout of the wrapper script; harmless when it is already LF.
+RUN sed -i 's/\r$//' mvnw && sh mvnw -B -ntp -q dependency:go-offline
 COPY src src
 RUN sh mvnw -B -ntp -DskipTests package
 

@@ -7,7 +7,7 @@
 OfflinePay simulates how a payment instruction could travel from a sender with no internet, through nearby phones, to a phone that does have connectivity (a *bridge*), and finally be settled **exactly once** by a backend. It runs entirely in one Spring Boot process with an in-memory database and a browser dashboard, so the whole flow can be demonstrated on a laptop.
 
 - **Repository:** [github.com/saurabhshreni-cmyk/OfflinePay](https://github.com/saurabhshreni-cmyk/OfflinePay)
-- **Demo video:** _link pending: the recording is being uploaded and will be linked here_
+- **Demo video:** _recorded (3:22, 1280×720, captions, no audio) and awaiting upload; the link will be added here_. It can be regenerated with `scripts/record-demo.cjs` (see [docs/DEMO.md](docs/DEMO.md)).
 - **Hosted application:** _not deployed yet (deployment pending — see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md))_
 
 ## Problem statement

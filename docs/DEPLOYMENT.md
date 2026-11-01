@@ -55,6 +55,10 @@ A Spring Boot JAR with no external services fits Railway's model: one container,
 
 Prepared (not deployed): `Dockerfile`, `.dockerignore`, `railway.json` (Dockerfile builder, health check `/health`, one replica).
 
+Verified locally with Docker Desktop (2026-11-01): `docker build` succeeds, the container runs as a non-root user, `GET /health` returns
+`UP` with the risk model available, and the API and advisory preview respond. The first build attempt failed because a Windows
+(CRLF) copy of `mvnw` is not runnable under Linux `sh`; the Dockerfile now strips carriage returns before using it. This was **not** run on Railway.
+
 Suggested steps for the owner:
 
 1. Create a Railway project from the GitHub repository; Railway will use `railway.json`.
