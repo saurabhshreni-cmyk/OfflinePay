@@ -255,3 +255,28 @@ test('request preserves network failure and returns successful payloads', async 
     await assert.rejects(request('/test', {}, async () => { throw new Error('offline'); }), /offline/);
     assert.deepEqual(await request('/test', {}, async () => ({ ok: true, json: async () => ({ pending: 2 }) })), { pending: 2 });
 });
+
+test('operator credential is sent only as an Authorization header, never in the URL or body', async () => {
+    const OfflinePay = require('../src/main/resources/static/dashboard.js');
+    const seen = [];
+    const fetcher = async (path, options) => { seen.push({ path, options }); return { ok: true, status: 200, json: async () => ({}) }; };
+    await OfflinePay.request('/api/accounts', {}, fetcher);
+    assert.equal(seen[0].options.headers.Authorization, undefined, 'anonymous reads send no credential');
+    OfflinePay.setOperator('pässword-with-ünicode');
+    assert.equal(OfflinePay.hasOperator(), true);
+    await OfflinePay.request('/api/mesh/gossip', { method: 'POST', body: '{}' }, fetcher);
+    const sent = seen[1];
+    const expected = Buffer.from('operator:pässword-with-ünicode', 'utf8').toString('base64');
+    assert.equal(sent.options.headers.Authorization, `Basic ${expected}`);
+    assert.ok(!sent.path.includes('pässword') && !sent.options.body.includes('pässword'));
+    OfflinePay.clearOperator();
+    assert.equal(OfflinePay.hasOperator(), false);
+    await OfflinePay.request('/api/accounts', {}, fetcher);
+    assert.equal(seen[2].options.headers.Authorization, undefined);
+});
+test('request exposes the HTTP status of an unauthorized response without leaking details', async () => {
+    const OfflinePay = require('../src/main/resources/static/dashboard.js');
+    const fetcher = async () => ({ ok: false, status: 401, json: async () => ({ message: 'Operator sign-in required.' }) });
+    await assert.rejects(() => OfflinePay.request('/api/mesh/gossip', { method: 'POST' }, fetcher),
+        error => error.status === 401 && error.message === 'Operator sign-in required.');
+});

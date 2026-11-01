@@ -2,12 +2,28 @@
 
 // Shared by the browser and dependency-free Node tests.
 const OfflinePay = (() => {
+    // Operator credential: held in memory only (never in a URL, cookie or storage), sent in a header.
+    let operatorToken = null;
+    function setOperator(password) {
+        const bytes = new TextEncoder().encode(`operator:${password}`);
+        let binary = '';
+        bytes.forEach(b => { binary += String.fromCharCode(b); });
+        operatorToken = btoa(binary);
+    }
+    function clearOperator() { operatorToken = null; }
+    function hasOperator() { return operatorToken !== null; }
     async function request(path, options = {}, fetcher = globalThis.fetch) {
-        const response = await fetcher(path, { ...options, signal: options.signal || AbortSignal.timeout(10000) });
+        const headers = { ...(options.headers || {}) };
+        if (operatorToken) headers.Authorization = `Basic ${operatorToken}`;
+        const response = await fetcher(path, { ...options, headers, signal: options.signal || AbortSignal.timeout(10000) });
         let data;
         try { data = await response.json(); }
         catch { throw new Error(`Invalid server response (HTTP ${response.status})`); }
-        if (!response.ok) throw new Error(data.message || data.reason || `Request failed (HTTP ${response.status})`);
+        if (!response.ok) {
+            const failure = new Error(data.message || data.reason || `Request failed (HTTP ${response.status})`);
+            failure.status = response.status;
+            throw failure;
+        }
         return data;
     }
     function summary(data) {
@@ -175,7 +191,7 @@ const OfflinePay = (() => {
         }
         return { preview, invalidate };
     }
-    return { request, summary, money, nodeUpdate, createRiskPreview, ledgerQuery,
+    return { request, setOperator, clearOperator, hasOperator, summary, money, nodeUpdate, createRiskPreview, ledgerQuery,
         ledgerPageView, ledgerFocusTarget, topologyModel, transactionDetailFields, createDeviceRenderer };
 })();
 if (typeof module !== 'undefined') module.exports = OfflinePay;
@@ -471,8 +487,51 @@ if (typeof document !== 'undefined') {
         })();
         return refreshing;
     }
+    let authRequired = false;
+    function updateOperatorUi() {
+        $('operator-button').hidden = !authRequired;
+        $('operator-state').hidden = !authRequired;
+        if (!authRequired) return;
+        const signedIn = OfflinePay.hasOperator();
+        $('operator-state').textContent = signedIn ? 'Operator signed in' : 'Read-only view';
+        $('operator-button').textContent = signedIn ? 'Sign out' : 'Operator sign-in';
+    }
+    function openSignIn(message) {
+        $('operator-error').textContent = message || '';
+        $('operator-password').value = '';
+        if (!$('operator-dialog').open) $('operator-dialog').showModal();
+        $('operator-password').focus();
+    }
+    $('operator-button').addEventListener('click', () => {
+        if (OfflinePay.hasOperator()) { OfflinePay.clearOperator(); updateOperatorUi(); status('Signed out of operator mode.'); }
+        else openSignIn('');
+    });
+    $('operator-cancel').addEventListener('click', () => $('operator-dialog').close());
+    $('operator-form').addEventListener('submit', async event => {
+        event.preventDefault();
+        const password = $('operator-password').value;
+        $('operator-password').value = '';
+        if (!password) { $('operator-error').textContent = 'Enter the operator password.'; return; }
+        OfflinePay.setOperator(password);
+        try {
+            await OfflinePay.request('/api/auth/session');
+            $('operator-dialog').close();
+            updateOperatorUi();
+            status('Operator signed in. Simulation actions are enabled.');
+        } catch (error) {
+            OfflinePay.clearOperator();
+            updateOperatorUi();
+            $('operator-error').textContent = [401, 403, 429].includes(error.status)
+                ? error.message : `Sign-in failed: ${error.message}`;
+            $('operator-password').focus();
+        }
+    });
     async function action(work) {
         if (acting) return;
+        if (authRequired && !OfflinePay.hasOperator()) {
+            openSignIn('Simulation actions are limited to the operator. Sign in to continue.');
+            return;
+        }
         const initiator = document.activeElement;
         acting = true;
         riskPreview.invalidate();
@@ -483,7 +542,13 @@ if (typeof document !== 'undefined') {
             status('Applying simulation action…');
             await work();
             await refresh();
-        } catch (error) { status(error.message, true); log(`Failed: ${error.message}`); }
+        } catch (error) {
+            status(error.message, true); log(`Failed: ${error.message}`);
+            if (error.status === 401) {
+                OfflinePay.clearOperator(); updateOperatorUi();
+                openSignIn('Your operator sign-in was not accepted or has expired. Sign in again.');
+            }
+        }
         finally {
             acting = false; document.querySelectorAll('button').forEach(b => b.disabled = false);
             if (document.activeElement === document.body && initiator?.isConnected) initiator.focus({ preventScroll: true });
@@ -510,6 +575,9 @@ if (typeof document !== 'undefined') {
         const result = await OfflinePay.request('/api/mesh/reset', { method: 'POST' }); log(result.status);
     });
     window.refreshDashboard = () => refresh();
+    OfflinePay.request('/api/auth/status').then(result => { authRequired = result.authRequired === true; updateOperatorUi(); })
+        .catch(() => { updateOperatorUi(); });
+    updateOperatorUi();
     refresh();
-    setInterval(() => { if (!acting && !ledgerNavigating && !filterPending && !$('tx-detail').open) refresh(); }, 3000);
+    setInterval(() => { if (!acting && !ledgerNavigating && !filterPending && !$('tx-detail').open && !$('operator-dialog').open) refresh(); }, 3000);
 }

@@ -31,7 +31,7 @@ If a sender is offline, the payment has to be carried by untrusted intermediarie
 - Dashboard with summary metrics, payment flow, account balances, bridge delivery history, newest-first ledger pages of 20 with server-side status/account filters, and a read-only transaction detail dialog
 - Observed-topology panel (arrows = packet copies made in the latest gossip round) with a text equivalent
 - Advisory fraud-risk preview from a small model trained on synthetic data
-- Hosting groundwork: `/health`, optional rate limit and request-size cap, optional periodic sandbox reset, Dockerfile and Railway config
+- Hosting groundwork: operator authentication for mutating calls, `/health`, optional rate limit and request-size cap, optional periodic sandbox reset, Dockerfile and Railway config
 
 ## Architecture
 
@@ -161,16 +161,30 @@ OfflinePay builds upon the educational demo [perryvegehan/UPI_Without_Internet](
 
 The material authored for OfflinePay is licensed under the **MIT License**, copyright © 2026 Saurabh Dwadash Shreni. **The 22 source files inherited from the original project are not relicensed**; the original has no formal license and says only "Demo code, no license. Use it however you want for learning." So this repository is **not** wholly MIT. The exact scope is in [LICENSE](LICENSE).
 
+## Hosted demonstration (operator-protected, not yet deployed)
+
+OfflinePay is an **educational simulator**. It does not process real payments and never connects to UPI, banks or any financial system; every account, key and rupee is simulated.
+
+A hosted copy is designed as a **protected single-operator demo**:
+
+- Anyone with the link can **view** the dashboard and the read-only data. Only the **operator** (who knows `OPERATOR_PASSWORD`) can send payments, relay, flush bridges, change nodes or reset the mesh. The application refuses to start on a public address without that password.
+- Everyone who is authorised shares **one** simulator instance. There is **no per-visitor isolation**.
+- Data lives in in-memory H2 and **resets whenever the application restarts**; there is no persistent financial record.
+- The ML risk model is trained on **synthetic data**; its output is **advisory only** and never decides a payment.
+- Topology links show **observed gossip copies**, not complete packet routes.
+
+Setup, variables and Railway steps: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md); security model: [docs/SECURITY.md](docs/SECURITY.md). Running locally on `127.0.0.1` needs no password.
+
 ## Known limitations
 
 - Simulation only: no real UPI, bank, human authentication or Bluetooth; the mesh is in-process and all-to-all
 - Keys, accounts, ledger and replay protection are in memory and reset on restart
-- Dashboard controls are unauthenticated and the demo PIN is not a real credential
+- Locally (loopback, no password) the dashboard controls are open; hosted mode requires one shared operator password. The demo PIN is not a real credential
 - ML evidence is synthetic only (28.6% held-out recall); output is advisory
 - No complete packet routes; the topology shows observed gossip copies only
 - Windows Narrator announcements remain **unverified** (no screen-reader session was observed)
 - Settlement is serialized within one process; multi-instance deployment would need database-level locking
-- Hosted deployment is not validated; a hosted copy would be one shared sandbox with no per-visitor isolation
+- Hosted deployment has not been run on any platform; a hosted copy is one shared sandbox with no per-visitor isolation and a single shared operator password
 
 ## Future scope
 

@@ -1,7 +1,7 @@
 # Reliability matrix
 
 Updated 2026-11-01. `verified` means the named automated check passed in the run recorded below; it does not mean
-production-grade fault tolerance. Local run (Windows, JDK 21): `.\mvnw.cmd -B -ntp test` ran **44 tests, 0 failures, 0 errors,
+production-grade fault tolerance. Local run (Windows, JDK 21): `.\mvnw.cmd -B -ntp test` ran **58 tests, 0 failures, 0 errors,
 0 skipped**. Browser results are in [UI_VALIDATION.md](UI_VALIDATION.md).
 
 | Scenario | Expected behavior | Evidence | Status |
@@ -28,10 +28,20 @@ production-grade fault tolerance. Local run (Windows, JDK 21): `.\mvnw.cmd -B -n
 | Ledger read paths | Bounded, read-only, no packet hash | `TransactionPaginationApiTest`, `TransactionFilteringApiTest`, `TransactionDetailApiTest` | verified |
 | Health, rate limit, body-size cap | `/health` coarse status; 429 after the limit; 413 for oversized bodies | `HostedGuardsTest` (3 tests) | verified |
 | Sandbox reset | Seeded state restored; simulator works afterwards | `HostedResetTest` | verified |
+| Anonymous mutation in hosted mode | Payment, gossip, flush, reset, node control, bridge ingest and unknown `/api` routes return 401; balances and ledger unchanged; no browser prompt header | `OperatorAuthenticationTest.anonymousMutationsAreRejectedAndChangeNothing` | verified |
+| Wrong or unknown operator credentials | 401 | `OperatorAuthenticationTest.incorrectCredentialsAreRejected` | verified |
+| Authorized operator actions | send, gossip, node control and reset succeed | `OperatorAuthenticationTest.authorizedOperatorCanOperateTheSimulator` | verified |
+| Public read policy and `/health` | Dashboard, health, read-only GETs and risk preview return 200 without credentials | `OperatorAuthenticationTest.readOnlyEndpointsAndHealthStayPublic`, `unknownPathsAndNonApiWritesAreNotOpen` | verified |
+| Secret exposure | The operator password is absent from public bodies and headers | `OperatorAuthenticationTest.secretNeverAppearsInPublicResponses` (logs, image and page source also checked manually, see DEPLOYMENT.md) | verified |
+| Brute-force lockout | 5 failures, then 429 even for the correct password; `/health` unaffected | `OperatorLockoutTest` | verified |
+| Fail-closed startup | Public bind without a (16+ character) password refuses to start; message never echoes the value | `OperatorAccessPolicyTest` (4 tests); packaged JAR and container start-up refusal checked manually | verified |
+| Plain-HTTP credentials behind a proxy | `X-Forwarded-Proto: http` with credentials is refused (403) | `OperatorAuthenticationTest.httpsOnlyProxyHeaderBlocksCredentialsOverPlainHttp` | verified |
+| Malformed authorized input | 400 without internals | `OperatorAuthenticationTest.authorizedMalformedInputIsAClientErrorWithoutInternals` | verified |
 | Detail-view / page request failure in the browser | Prior rows stay visible with an error | Frontend tests plus an injected-failure browser harness (not a backend outage) | verified (browser, injected) |
 | Pagination and filters while records are being added | Page content may shift as newer rows arrive; ordering stays newest-id-first | No concurrent-insert test | not tested |
 | Process restart | All state resets (accounts, ledger, keys, mesh) | By design; `DatabaseLifetimeTest` covers connection recycling only. Restart is not automated | by design / not automated |
 | Failure of a real database during commit | Not simulated beyond the mocked cases above | — | not tested |
+| Operator authentication on Railway (proxy trust, TLS header) | Not run on any platform | — | not tested |
 | Multiple instances | Not supported (process-local settlement lock, replay cache, mesh) | — | not applicable |
 | Complete packet routes / physical BLE | Not implemented; only last-round copies are observed | Documentation and topology tests | not applicable |
 | Narrator spoken announcements | Audible heading/control/status/table speech | No observable screen-reader session | not tested |

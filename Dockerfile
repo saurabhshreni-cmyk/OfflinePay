@@ -17,9 +17,11 @@ COPY --from=build /src/target/upi-offline-mesh-0.0.1-SNAPSHOT.jar app.jar
 # The advisory risk model is read from ./ml/model.json relative to the working directory.
 COPY ml/model.json ml/model.json
 # Hosted defaults. The application itself defaults to 127.0.0.1 when run outside this image.
+# OPERATOR_PASSWORD (min 16 chars) is NOT set here: supply it at runtime. Because SERVER_ADDRESS is
+# 0.0.0.0, the application refuses to start without it. HOSTED_RESET_MINUTES=0 keeps demo state until restart.
 ENV SERVER_ADDRESS=0.0.0.0 \
     RATE_LIMIT_PER_MINUTE=60 \
-    HOSTED_RESET_MINUTES=30 \
+    HOSTED_RESET_MINUTES=0 \
     JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=70"
 USER offlinepay
 EXPOSE 8080

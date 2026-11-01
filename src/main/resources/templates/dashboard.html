@@ -182,9 +182,14 @@
                max-height: 260px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
         /* ---- dialog ---- */
-        #tx-detail { background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong);
+        #tx-detail, #operator-dialog { background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong);
                      border-radius: 8px; width: min(500px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 0; }
-        #tx-detail::backdrop { background: rgba(28, 34, 38, .55); }
+        #tx-detail::backdrop, #operator-dialog::backdrop { background: rgba(28, 34, 38, .55); }
+        #operator-form { padding: 14px 18px 4px; }
+        #operator-form p { margin: 0 0 10px; }
+        #operator-error { color: #8a2a24; min-height: 1.3em; font-size: 13px; }
+        #operator-state { font-size: 13px; color: #c3beb0; }
+        .dialog-foot.split { gap: 10px; }
         .dialog-head { padding: 14px 18px; border-bottom: 1px solid var(--line); }
         .dialog-head h3 { font-size: 16px; }
         #tx-detail-content { padding: 14px 18px; }
@@ -236,6 +241,8 @@
         </div>
         <div class="masthead-tools">
             <p id="connection-status" role="status" aria-live="polite">Loading backend state…</p>
+            <p id="operator-state" role="status" hidden>Read-only view</p>
+            <button id="operator-button" class="quiet" type="button" hidden>Operator sign-in</button>
             <button class="quiet" type="button" onclick="refreshDashboard()">Refresh state</button>
         </div>
     </div>
@@ -376,6 +383,16 @@
                 <span id="tx-page" role="status" aria-live="polite">Page 1 of 1</span>
                 <button id="tx-next" class="secondary" type="button" disabled>Next page</button>
             </div>
+            <dialog id="operator-dialog" aria-labelledby="operator-title">
+                <div class="dialog-head"><h3 id="operator-title">Operator sign-in</h3></div>
+                <form id="operator-form" autocomplete="off">
+                    <p class="small">This hosted simulator is shared. Anyone can view it, but only the operator can send payments, relay, flush or change nodes. The password is sent only in a request header and is not stored.</p>
+                    <label for="operator-password">Operator password</label>
+                    <input id="operator-password" type="password" autocomplete="current-password" required>
+                    <p id="operator-error" role="alert"></p>
+                    <div class="dialog-foot split"><button id="operator-cancel" class="quiet" type="button">Cancel</button><button type="submit">Sign in</button></div>
+                </form>
+            </dialog>
             <dialog id="tx-detail" aria-labelledby="tx-detail-title">
                 <div class="dialog-head"><h3 id="tx-detail-title">Transaction details</h3></div>
                 <div id="tx-detail-content" role="status" aria-live="polite" aria-busy="false"></div>

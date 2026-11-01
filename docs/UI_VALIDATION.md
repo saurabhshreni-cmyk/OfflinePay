@@ -1,5 +1,9 @@
 # Dashboard UI validation
 
+## Operator sign-in check (2026-11-01)
+
+Hosted mode (packaged JAR on loopback with a temporary password) in the built-in browser: the dashboard loads with a "Read-only view" label; clicking an action opens the sign-in dialog; a wrong password shows "Incorrect operator credentials." and clears the field; the correct password closes the dialog, shows "Operator signed in", and a relay round succeeds; no credential appears in the page source, URL, cookies, localStorage or sessionStorage. At a 375 px viewport the dialog fits (18-357 px) with no horizontal page scroll. Local open mode (no password): Chrome 156 and Edge 156 harness PASS (paged ledger, filters, detail, preview, topology, reset, duplicate, mobile). Not rechecked in this pass: 200% zoom and screen-reader behaviour of the new dialog.
+
 ## Dashboard redesign checks — 2026-11-01
 
 The dashboard was redesigned (light "ledger paper" palette, dark masthead, system fonts, stepper-style payment flow, status
