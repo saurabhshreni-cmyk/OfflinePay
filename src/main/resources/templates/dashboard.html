@@ -2,242 +2,403 @@
 <html xmlns:th="http://www.thymeleaf.org" lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>UPI Offline Mesh — Demo</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>OfflinePay — Network Simulator</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Crect width='34' height='34' rx='7' fill='%231c2226'/%3E%3Cpath d='M9 24 17 10 25 22' fill='none' stroke='%23f1eee6' stroke-width='2'/%3E%3Ccircle cx='25' cy='22' r='3.5' fill='%239fe0c9'/%3E%3C/svg%3E">
     <style>
+        :root {
+            --paper: #f1eee6; --surface: #fbfaf6; --sunken: #ebe7dc; --line: #d6d0c1; --line-strong: #b9b2a0;
+            --ink: #1c2226; --muted: #566069; --header: #1c2226; --header-ink: #f1eee6;
+            --accent: #0b5d56; --slate: #2f4b6e; --alert: #9c2f2a;
+            --ok: #1c6b3a; --ok-bg: #dfeee3; --bad: #9c2f2a; --bad-bg: #f5dfdc; --warn: #6b4f00; --warn-bg: #f4e9c3;
+            --tint: #e4e0d3; --focus: #0b5d56;
+            --sans: ui-sans-serif, "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+            --mono: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+        }
         * { box-sizing: border-box; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            margin: 0; padding: 24px; background: #0d1117; color: #e6edf3;
-        }
-        h1 { margin-top: 0; color: #f0f6fc; }
-        h2 { color: #58a6ff; border-bottom: 1px solid #30363d; padding-bottom: 4px; margin-top: 32px; }
-        .container { max-width: 1200px; margin: 0 auto; }
-        .grid { display: grid; gap: 16px; }
-        .grid-2 { grid-template-columns: 1fr 1fr; }
-        .grid-3 { grid-template-columns: repeat(3, 1fr); }
-        .card {
-            background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px;
-        }
-        .device {
-            border: 1px solid #30363d; border-radius: 6px; padding: 12px; margin-bottom: 8px;
-            background: #0d1117;
-        }
-        .device.bridge { border-color: #2ea043; background: #052e16; }
-        .device.offline { opacity: 0.85; }
-        .badge {
-            display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 10px;
-            font-weight: 600; margin-left: 8px;
-        }
-        .badge-online { background: #2ea043; color: white; }
-        .badge-offline { background: #6e7681; color: white; }
-        .packet-id {
-            font-family: 'Consolas', 'Monaco', monospace; font-size: 11px;
-            background: #21262d; padding: 2px 6px; border-radius: 3px; margin: 2px;
-            display: inline-block;
-        }
-        button {
-            background: #238636; color: white; border: none; padding: 8px 16px;
-            border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 500;
-            margin: 4px;
-        }
-        button:hover { background: #2ea043; }
-        button.danger { background: #da3633; }
-        button.danger:hover { background: #f85149; }
-        button.secondary { background: #1f6feb; }
-        button.secondary:hover { background: #388bfd; }
-        input, select {
-            background: #0d1117; color: #e6edf3; border: 1px solid #30363d;
-            border-radius: 4px; padding: 6px 10px; font-size: 14px; margin: 4px;
-        }
+        html { -webkit-text-size-adjust: 100%; }
+        body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 var(--sans); }
+        h1, h2, h3, p { margin: 0; }
+        .small { font-size: 13px; color: var(--muted); }
+        .error { color: var(--bad); }
+        .mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+        /* ---- masthead ---- */
+        .masthead { background: var(--header); color: var(--header-ink); }
+        .masthead-inner { max-width: 1240px; margin: 0 auto; padding: 14px 24px; display: flex;
+                          align-items: center; gap: 16px; flex-wrap: wrap; }
+        .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+        .brand svg { flex: none; }
+        .brand h1 { font-size: 19px; line-height: 1.2; letter-spacing: .01em; font-weight: 650; }
+        .brand p { font-size: 12.5px; color: #c3beb0; }
+        .masthead-tools { margin-left: auto; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+        #connection-status { font-size: 13px; color: #c3beb0; display: flex; align-items: center; gap: 8px; }
+        #connection-status::before { content: ""; width: 8px; height: 8px; border-radius: 50%;
+                                     background: #6fbf8b; flex: none; }
+        #connection-status.error { color: #f0b3ad; }
+        #connection-status.error::before { background: #e0867e; }
+        .notice { background: var(--warn-bg); color: #4a3700; border-bottom: 1px solid #dcc98a; }
+        .notice p { max-width: 1240px; margin: 0 auto; padding: 8px 24px; font-size: 13.5px; }
+
+        /* ---- layout ---- */
+        main { max-width: 1240px; margin: 0 auto; padding: 24px; display: grid; gap: 20px; }
+        .row { display: grid; gap: 20px; grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: start; }
+        .span-7 { grid-column: span 7; } .span-5 { grid-column: span 5; } .span-12 { grid-column: span 12; }
+        .span-6 { grid-column: span 6; }
+        .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
+        .panel-head { padding: 14px 18px 10px; border-bottom: 1px solid var(--line); }
+        .panel-head h2 { font-size: 15px; font-weight: 650; letter-spacing: .01em; }
+        .panel-head p { margin-top: 2px; }
+        .panel-body { padding: 16px 18px 18px; }
+        .eyebrow { font-size: 11.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted);
+                   font-weight: 650; }
+
+        /* ---- summary strip ---- */
+        #summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--surface);
+                   border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+        #summary .metric { padding: 14px 18px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+                           min-width: 0; }
+        #summary .metric:nth-child(4n) { border-right: 0; }
+        #summary .metric:nth-last-child(-n+4) { border-bottom: 0; }
+        #summary .metric span { display: block; font-size: 12px; color: var(--muted); letter-spacing: .02em; }
+        #summary .metric strong { display: block; margin-top: 4px; font: 600 23px/1.2 var(--mono);
+                                  font-variant-numeric: tabular-nums; color: var(--ink); }
+        .summary-note { margin-top: -10px; }
+
+        /* ---- controls ---- */
+        button { background: #0b5d56; color: #ffffff; border: 0; padding: 0 16px; min-height: 40px;
+                 border-radius: 5px; cursor: pointer; font: 600 14px var(--sans); }
+        button:hover { background: #084842; color: #ffffff; }
+        button.danger { background: #9c2f2a; color: #ffffff; }
+        button.danger:hover { background: #7d2420; color: #ffffff; }
+        button.secondary { background: #2f4b6e; color: #ffffff; }
+        button.secondary:hover { background: #243b57; color: #ffffff; }
+        .quiet { background: transparent; color: var(--ink); border: 1px solid var(--line-strong); }
+        .masthead .quiet { color: var(--header-ink); border-color: #6b7177; }
+        button.quiet:hover { background: var(--tint); color: var(--ink); }
+        .masthead button.quiet:hover { background: #313a40; color: #ffffff; }
+        .device button.secondary, td button.secondary { background: transparent; color: var(--slate);
+            border: 1px solid var(--line-strong); min-height: 34px; padding: 0 12px; font-size: 13px; }
+        .device button.secondary:hover, td button.secondary:hover { background: var(--tint); color: var(--ink); }
+        td button.secondary { font-family: var(--mono); min-height: 30px; padding: 0 10px; }
+        button:disabled { opacity: .5; cursor: wait; }
+        :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+        .masthead :focus-visible { outline-color: #9fe0c9; }
+        label { font-size: 12.5px; font-weight: 600; color: var(--muted); display: block; margin-bottom: 4px; }
+        input, select { width: 100%; min-height: 40px; background: #ffffff; color: var(--ink);
+                        border: 1px solid var(--line-strong); border-radius: 5px; padding: 0 10px; font: 15px var(--sans); }
+        input[type=number], input[type=password] { font-family: var(--mono); }
+        .field { min-width: 0; }
+        .hint { font-size: 12px; color: var(--muted); margin-top: 3px; }
+
+        /* ---- payment flow ---- */
+        .steps { display: grid; gap: 0; counter-reset: none; }
+        .step { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 14px; padding: 16px 0;
+                border-top: 1px solid var(--line); }
+        .step:first-child { border-top: 0; padding-top: 0; }
+        .step:last-child { padding-bottom: 0; }
+        .step-no { width: 28px; height: 28px; border-radius: 50%; background: var(--header); color: var(--header-ink);
+                   font: 600 13px/28px var(--mono); text-align: center; }
+        .step h3 { font-size: 15px; font-weight: 650; }
+        .step-desc { margin: 2px 0 10px; }
+        .compose { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+        .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+        .actions-right { margin-left: auto; }
+        #risk-panel { margin-top: 14px; background: var(--sunken); border: 1px solid var(--line); border-radius: 5px;
+                      padding: 12px 14px; }
+        #risk-panel h3 { font-size: 13.5px; font-weight: 650; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .tag { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; font-weight: 700; padding: 2px 7px;
+               border-radius: 3px; background: var(--warn-bg); color: #4a3700; border: 1px solid #dcc98a; }
+        #risk-result { margin-top: 8px; font-size: 14px; display: grid; gap: 6px; }
+        #risk-result strong { font: 600 18px var(--mono); }
+        #risk-result[data-state="error"], #risk-result[data-state="validation"] { color: var(--bad); }
+        .meter { position: relative; height: 10px; background: #d9d4c4; border-radius: 5px; overflow: hidden; }
+        .meter > i { position: absolute; inset: 0 auto 0 0; background: var(--slate); }
+        .meter > b { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: var(--ink); }
+        .meter-scale { display: flex; justify-content: space-between; font: 11px var(--mono); color: var(--muted); }
+
+        /* ---- devices ---- */
+        #devices { display: grid; gap: 10px; }
+        .device { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 5px;
+                  padding: 10px 12px; background: #ffffff; display: flex; flex-wrap: wrap; gap: 6px 8px;
+                  align-items: center; min-width: 0; }
+        .device > strong, .device > p, .device > div { flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; }
+        #devices > * { min-width: 0; }
+        .device.offline { border-left-color: var(--line-strong); background: var(--sunken); }
+        .device strong { font: 600 14px var(--mono); }
+        .device p { font-size: 13px; color: var(--muted); }
+        .device-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+        .packet-id { font: 11.5px var(--mono); background: var(--sunken); border: 1px solid var(--line);
+                     padding: 1px 6px; border-radius: 3px; margin-right: 4px; display: inline-block; }
+
+        /* ---- topology ---- */
+        #topology { display: grid; gap: 12px; }
+        #topology > p { font-size: 13.5px; }
+        #topology-graph { width: 100%; height: auto; max-height: 360px; background: #ffffff;
+                          border: 1px solid var(--line); border-radius: 5px; }
+        #topology-graph .topo-link { stroke: var(--slate); stroke-linecap: round; opacity: .8; fill: none; }
+        #topology-graph .topo-head { fill: var(--slate); }
+        #topology-graph .topo-node { fill: #ffffff; stroke: var(--accent); stroke-width: 2.5; }
+        #topology-graph .topo-node.down { stroke: var(--line-strong); fill: var(--sunken); stroke-dasharray: 4 3; }
+        #topology-graph .topo-bridge { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+        #topology-graph text { fill: var(--ink); font: 12px var(--mono); }
+        #topology-graph text.topo-count { font: 600 13px var(--mono); }
+        .topo-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+        #topology ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--muted); display: grid; gap: 2px; }
+        #topology-transfers { max-height: 150px; overflow: auto; }
+
+        /* ---- tables ---- */
+        .table-scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 5px;
+                        background: #ffffff; }
         table { width: 100%; border-collapse: collapse; font-size: 14px; }
-        th, td { text-align: left; padding: 8px; border-bottom: 1px solid #30363d; }
-        th { color: #8b949e; font-weight: 600; font-size: 12px; text-transform: uppercase; }
-        .status-SETTLED { color: #56d364; font-weight: 600; }
-        .status-REJECTED { color: #f85149; font-weight: 600; }
-        .status-DUPLICATE_DROPPED { color: #d29922; font-weight: 600; }
-        .status-INVALID { color: #f85149; font-weight: 600; }
-        #log {
-            background: #010409; color: #7ee787; padding: 12px; border-radius: 6px;
-            font-family: 'Consolas', 'Monaco', monospace; font-size: 12px;
-            max-height: 220px; overflow-y: auto; white-space: pre-wrap;
-            border: 1px solid #30363d;
+        th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+        tbody tr:last-child td { border-bottom: 0; }
+        th { background: var(--sunken); color: var(--muted); font-weight: 650; font-size: 11.5px;
+             letter-spacing: .07em; text-transform: uppercase; position: sticky; top: 0; }
+        td.num, th.num { text-align: right; }
+        tbody tr:hover td { background: #f7f5ee; }
+        .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700;
+                  letter-spacing: .04em; padding: 2px 8px; border-radius: 3px; }
+        .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+        .status-SETTLED { color: var(--ok); background: var(--ok-bg); }
+        .status-REJECTED, .status-INVALID { color: var(--bad); background: var(--bad-bg); }
+        .status-REJECTED::before { border-radius: 1px; }
+        .status-DUPLICATE_DROPPED { color: var(--warn); background: var(--warn-bg); }
+        .status-DUPLICATE_DROPPED::before { border-radius: 0; transform: rotate(45deg); }
+        .toolbar { display: grid; grid-template-columns: 200px minmax(0, 320px) auto 1fr; gap: 12px; align-items: end;
+                   margin-bottom: 12px; }
+        .pager { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; }
+        #tx-page { font: 13px var(--mono); color: var(--muted); }
+        .balance { font-family: var(--mono); }
+
+        /* ---- history and log ---- */
+        #attempts { display: grid; max-height: 260px; overflow: auto; border: 1px solid var(--line);
+                    border-radius: 5px; background: #ffffff; }
+        #attempts > div { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 8px 12px;
+                          border-bottom: 1px solid var(--line); font: 12.5px var(--mono); }
+        #attempts > div:last-child { border-bottom: 0; }
+        #attempts > p { padding: 12px; }
+        #log { background: #1c2226; color: #cfe8d8; padding: 12px; border-radius: 5px; font: 12px/1.6 var(--mono);
+               max-height: 260px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+        /* ---- dialog ---- */
+        #tx-detail { background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong);
+                     border-radius: 8px; width: min(500px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 0; }
+        #tx-detail::backdrop { background: rgba(28, 34, 38, .55); }
+        .dialog-head { padding: 14px 18px; border-bottom: 1px solid var(--line); }
+        .dialog-head h3 { font-size: 16px; }
+        #tx-detail-content { padding: 14px 18px; }
+        #tx-detail dl { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(0, 2fr); gap: 8px 14px; margin: 0; }
+        #tx-detail dt { color: var(--muted); font-size: 13px; }
+        #tx-detail dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: 13.5px; }
+        .dialog-foot { padding: 0 18px 16px; display: flex; justify-content: flex-end; }
+
+        footer { max-width: 1240px; margin: 0 auto; padding: 0 24px 32px; }
+
+        @media (max-width: 1000px) {
+            .span-7, .span-5, .span-6 { grid-column: span 12; }
+            .compose { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .toolbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+            .toolbar .small { grid-column: 1 / -1; }
         }
-        .controls { background: #161b22; padding: 16px; border-radius: 8px;
-                    border: 1px solid #30363d; margin-bottom: 16px; }
-        .step-num {
-            display: inline-block; background: #58a6ff; color: white;
-            border-radius: 50%; width: 24px; height: 24px; text-align: center;
-            line-height: 24px; font-weight: 600; margin-right: 8px;
+        @media (max-width: 700px) {
+            main { padding: 14px; gap: 14px; } .row { gap: 14px; }
+            .masthead-inner, .notice p, footer { padding-left: 14px; padding-right: 14px; }
+            #summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            #summary .metric:nth-child(4n) { border-right: 1px solid var(--line); }
+            #summary .metric:nth-child(2n) { border-right: 0; }
+            #summary .metric:nth-last-child(-n+4) { border-bottom: 1px solid var(--line); }
+            #summary .metric:nth-last-child(-n+2) { border-bottom: 0; }
+            .compose { grid-template-columns: minmax(0, 1fr); }
+            .toolbar { grid-template-columns: minmax(0, 1fr); }
+            .step { grid-template-columns: 28px minmax(0, 1fr); gap: 10px; }
+            .actions-right { margin-left: 0; }
         }
-        .balance { font-family: 'Consolas', monospace; color: #56d364; font-weight: 600; }
-        .small { font-size: 12px; color: #8b949e; }
+        @media (prefers-reduced-motion: no-preference) {
+            button, tbody tr td { transition: background-color .12s ease; }
+        }
     </style>
 </head>
 <body>
-<div class="container">
-    <h1>📡 UPI Offline Mesh — Live Demo</h1>
-    <p class="small">
-        Send money in a basement with zero internet. Encrypted packets gossip from phone to phone
-        until one with 4G reaches the backend.
-    </p>
-
-    <div class="controls">
-        <h3 style="margin-top:0">🎬 Demo Flow</h3>
-
-        <div>
-            <span class="step-num">1</span><strong>Compose payment</strong> (simulates sender phone)
-            <br>
-            <select id="senderVpa">
-                <option>alice@demo</option>
-                <option>bob@demo</option>
-                <option>carol@demo</option>
-            </select>
-            →
-            <select id="receiverVpa">
-                <option>bob@demo</option>
-                <option>carol@demo</option>
-                <option>alice@demo</option>
-                <option>dave@demo</option>
-            </select>
-            ₹<input type="number" id="amount" value="500" style="width: 100px">
-            PIN <input type="text" id="pin" value="1234" style="width: 80px" maxlength="4">
-            <button onclick="sendPacket()">📤 Inject into Mesh</button>
+<header class="masthead">
+    <div class="masthead-inner">
+        <div class="brand">
+            <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true" focusable="false">
+                <rect x="1" y="1" width="32" height="32" rx="7" fill="none" stroke="#9fe0c9" stroke-width="2"/>
+                <circle cx="9" cy="24" r="3.4" fill="#f1eee6"/><circle cx="17" cy="10" r="3.4" fill="#f1eee6"/>
+                <circle cx="25" cy="22" r="3.4" fill="#9fe0c9"/>
+                <path d="M9 24 L17 10 L25 22" fill="none" stroke="#f1eee6" stroke-width="1.6" stroke-linejoin="round"/>
+            </svg>
+            <div>
+                <h1>OfflinePay</h1>
+                <p>Offline payment network simulator</p>
+            </div>
         </div>
-
-        <div style="margin-top: 16px">
-            <span class="step-num">2</span><strong>Gossip</strong> — packets hop device-to-device
-            <button class="secondary" onclick="gossip()">🔄 Run Gossip Round</button>
-        </div>
-
-        <div style="margin-top: 16px">
-            <span class="step-num">3</span><strong>Bridge node walks outside, hits 4G</strong>
-            <button class="secondary" onclick="flushBridges()">📡 Bridges Upload to Backend</button>
-            <span class="small">(parallel — exercises idempotency)</span>
-        </div>
-
-        <div style="margin-top: 16px">
-            <button class="danger" onclick="resetMesh()">🗑 Reset Mesh + Cache</button>
+        <div class="masthead-tools">
+            <p id="connection-status" role="status" aria-live="polite">Loading backend state…</p>
+            <button class="quiet" type="button" onclick="refreshDashboard()">Refresh state</button>
         </div>
     </div>
-
-    <div class="grid grid-2">
-        <div class="card">
-            <h2>📱 Mesh Devices</h2>
-            <div id="devices"></div>
-        </div>
-
-        <div class="card">
-            <h2>🏦 Account Balances</h2>
-            <table id="accounts-table">
-                <thead><tr><th>VPA</th><th>Holder</th><th>Balance</th></tr></thead>
-                <tbody></tbody>
-            </table>
-            <p class="small" id="cacheInfo"></p>
-        </div>
-    </div>
-
-    <div class="card" style="margin-top: 16px">
-        <h2>📜 Transaction Ledger</h2>
-        <table id="tx-table">
-            <thead><tr>
-                <th>ID</th><th>From</th><th>To</th><th>Amount</th>
-                <th>Status</th><th>Bridge</th><th>Hops</th><th>Settled</th>
-            </tr></thead>
-            <tbody></tbody>
-        </table>
-    </div>
-
-    <div class="card" style="margin-top: 16px">
-        <h2>🪵 Activity Log</h2>
-        <div id="log"></div>
-    </div>
+</header>
+<div class="notice">
+    <p><strong>Educational simulation</strong> — not connected to real UPI, banks or payment networks. All accounts, keys and money are simulated.</p>
 </div>
 
-<script>
-function log(msg) {
-    const el = document.getElementById('log');
-    el.textContent = '[' + new Date().toLocaleTimeString() + '] ' + msg + '\n' + el.textContent;
-}
+<main>
+    <section id="summary" aria-label="Simulation summary"></section>
+    <p class="small summary-note">Session counters. Duplicate and invalid counts are delivery attempts, not unique transactions.</p>
 
-async function refresh() {
-    // Mesh state
-    const m = await fetch('/api/mesh/state').then(r => r.json());
-    const devicesDiv = document.getElementById('devices');
-    devicesDiv.innerHTML = m.devices.map(d => `
-        <div class="device ${d.hasInternet ? 'bridge' : 'offline'}">
-            <strong>${d.deviceId}</strong>
-            <span class="badge ${d.hasInternet ? 'badge-online' : 'badge-offline'}">
-                ${d.hasInternet ? '🌐 4G' : '🚫 OFFLINE'}
-            </span>
-            <span class="small">holding ${d.packetCount} packet(s)</span>
-            <div>${d.packetIds.map(id => `<span class="packet-id">${id}</span>`).join('')}</div>
+    <div class="row">
+        <section class="panel span-7" aria-labelledby="flow-title">
+            <div class="panel-head">
+                <h2 id="flow-title">Payment flow</h2>
+                <p class="small">Compose a simulated payment, copy it across the mesh, then let the bridge phone upload it for settlement.</p>
+            </div>
+            <div class="panel-body">
+                <div class="steps">
+                    <div class="step">
+                        <span class="step-no" aria-hidden="true">1</span>
+                        <div>
+                            <h3>Compose payment</h3>
+                            <p class="small step-desc">Simulates the sender's phone building an encrypted, signed packet.</p>
+                            <div class="compose">
+                                <div class="field"><label for="senderVpa">From</label>
+                                    <select id="senderVpa" aria-label="Sender demo account">
+                                        <option>alice@demo</option><option>bob@demo</option>
+                                        <option>carol@demo</option><option>dave@demo</option>
+                                    </select></div>
+                                <div class="field"><label for="receiverVpa">To</label>
+                                    <select id="receiverVpa" aria-label="Receiver demo account">
+                                        <option>bob@demo</option><option>carol@demo</option>
+                                        <option>alice@demo</option><option>dave@demo</option>
+                                    </select></div>
+                                <div class="field"><label for="amount">Amount (₹, simulated)</label>
+                                    <input type="number" id="amount" aria-label="Simulated amount" min="0.01" max="1000000" step="0.01" value="500"></div>
+                                <div class="field"><label for="pin">Demo PIN</label>
+                                    <input type="password" id="pin" aria-label="Demo PIN (not real authentication)" value="1234" maxlength="4" autocomplete="off">
+                                    <p class="hint">Not a real credential.</p></div>
+                            </div>
+                            <div class="actions">
+                                <button type="button" onclick="sendPacket()">Inject into mesh</button>
+                                <button class="secondary" type="button" onclick="previewRisk()">Preview advisory AI risk</button>
+                            </div>
+                            <section id="risk-panel" aria-label="Advisory AI fraud-risk preview">
+                                <h3>Advisory fraud-risk preview <span class="tag">Synthetic data</span></h3>
+                                <p class="small">Trained on synthetic data only. Held-out recall: 28.6% at the 50% threshold.
+                                    This is not a validated real-world fraud probability. Previewing does not send, settle or reject a payment.</p>
+                                <div id="risk-result" role="status" aria-live="polite" aria-busy="false" data-state="idle">
+                                    <p>Select demo accounts and an amount, then preview the model's estimate.</p>
+                                </div>
+                            </section>
+                        </div>
+                    </div>
+                    <div class="step">
+                        <span class="step-no" aria-hidden="true">2</span>
+                        <div>
+                            <h3>Gossip</h3>
+                            <p class="small step-desc">Every connected phone copies the packet to the others, one hop per round.</p>
+                            <button class="secondary" type="button" onclick="gossip()">Run gossip round</button>
+                        </div>
+                    </div>
+                    <div class="step">
+                        <span class="step-no" aria-hidden="true">3</span>
+                        <div>
+                            <h3>Bridge uploads to backend</h3>
+                            <p class="small step-desc">The phone with internet submits what it holds. Uploads run in parallel, which exercises duplicate protection.</p>
+                            <div class="actions" style="margin-top:0">
+                                <button class="secondary" type="button" onclick="flushBridges()">Bridges upload to backend</button>
+                                <button class="danger actions-right" type="button" onclick="resetMesh()">Clear queued mesh packets</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <div class="span-5" style="display:grid;gap:20px;min-width:0">
+            <section class="panel" aria-labelledby="accounts-title">
+                <div class="panel-head"><h2 id="accounts-title">Account balances</h2></div>
+                <div class="panel-body">
+                    <div class="table-scroll" role="region" aria-label="Account balances table; scroll horizontally if needed" tabindex="0">
+                    <table id="accounts-table">
+                        <thead><tr><th>VPA</th><th>Holder</th><th class="num">Balance</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                    </div>
+                    <p class="small" id="cacheInfo" style="margin-top:10px"></p>
+                </div>
+            </section>
+            <section class="panel" aria-labelledby="devices-title">
+                <div class="panel-head"><h2 id="devices-title">Mesh devices</h2>
+                    <p class="small">Simulated phones. Disconnect a node or toggle its internet to change what can be delivered.</p></div>
+                <div class="panel-body"><div id="devices"></div></div>
+            </section>
         </div>
-    `).join('');
-    document.getElementById('cacheInfo').textContent =
-        `Idempotency cache size: ${m.idempotencyCacheSize}`;
+    </div>
 
-    // Accounts
-    const accs = await fetch('/api/accounts').then(r => r.json());
-    document.querySelector('#accounts-table tbody').innerHTML = accs.map(a => `
-        <tr><td>${a.vpa}</td><td>${a.holderName}</td>
-            <td class="balance">₹${parseFloat(a.balance).toFixed(2)}</td></tr>
-    `).join('');
+    <section class="panel" aria-labelledby="topology-title">
+        <div class="panel-head">
+            <h2 id="topology-title">Observed mesh topology</h2>
+            <p class="small">Nodes show current simulator state. Arrows show packet copies made in the most recent gossip round only; they are not physical links or a complete payment route.</p>
+        </div>
+        <div class="panel-body"><div id="topology" role="status" aria-live="polite" aria-busy="true">Loading topology…</div></div>
+    </section>
 
-    // Transactions
-    const txs = await fetch('/api/transactions').then(r => r.json());
-    document.querySelector('#tx-table tbody').innerHTML = txs.map(t => `
-        <tr>
-            <td>${t.id}</td><td>${t.senderVpa}</td><td>${t.receiverVpa}</td>
-            <td class="balance">₹${parseFloat(t.amount).toFixed(2)}</td>
-            <td class="status-${t.status}">${t.status}</td>
-            <td>${t.bridgeNodeId}</td><td>${t.hopCount}</td>
-            <td class="small">${new Date(t.settledAt).toLocaleTimeString()}</td>
-        </tr>
-    `).join('');
-}
+    <section class="panel" aria-labelledby="ledger-title">
+        <div class="panel-head">
+            <h2 id="ledger-title">Transaction ledger</h2>
+            <p class="small">Full ledger, 20 records per page, newest first. Filters search all pages. Clearing mesh packets preserves balances and the ledger.</p>
+        </div>
+        <div class="panel-body">
+            <div class="toolbar">
+                <div class="field"><label for="tx-status">Status</label>
+                    <select id="tx-status">
+                        <option value="ALL">All statuses</option>
+                        <option value="SETTLED">Settled</option>
+                        <option value="REJECTED">Rejected</option>
+                    </select></div>
+                <div class="field"><label for="tx-account">Sender or receiver</label>
+                    <input id="tx-account" type="search" placeholder="Account VPA" maxlength="100"></div>
+                <button id="tx-clear" class="quiet" type="button">Clear filters</button>
+                <p id="tx-count" class="small" role="status" aria-live="polite">Loading ledger records…</p>
+            </div>
+            <div class="table-scroll" role="region" aria-label="Transaction ledger table; scroll horizontally if needed" tabindex="0">
+            <table id="tx-table">
+                <thead><tr>
+                    <th>ID</th><th>From</th><th>To</th><th class="num">Amount</th>
+                    <th>Status</th><th>Bridge</th><th class="num">Hops</th><th>Processed</th>
+                </tr></thead>
+                <tbody></tbody>
+            </table>
+            </div>
+            <div class="pager" aria-label="Ledger pages">
+                <button id="tx-prev" class="secondary" type="button" disabled>Previous page</button>
+                <span id="tx-page" role="status" aria-live="polite">Page 1 of 1</span>
+                <button id="tx-next" class="secondary" type="button" disabled>Next page</button>
+            </div>
+            <dialog id="tx-detail" aria-labelledby="tx-detail-title">
+                <div class="dialog-head"><h3 id="tx-detail-title">Transaction details</h3></div>
+                <div id="tx-detail-content" role="status" aria-live="polite" aria-busy="false"></div>
+                <div class="dialog-foot"><button id="tx-detail-close" class="secondary" type="button">Close details</button></div>
+            </dialog>
+        </div>
+    </section>
 
-async function sendPacket() {
-    const body = {
-        senderVpa: document.getElementById('senderVpa').value,
-        receiverVpa: document.getElementById('receiverVpa').value,
-        amount: parseFloat(document.getElementById('amount').value),
-        pin: document.getElementById('pin').value,
-        ttl: 5,
-        startDevice: 'phone-alice'
-    };
-    const r = await fetch('/api/demo/send', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(body)
-    }).then(r => r.json());
-    log(`📤 Packet ${r.packetId.substring(0,8)} encrypted & injected at ${r.injectedAt} (TTL ${r.ttl})`);
-    log(`   ciphertext (truncated): ${r.ciphertextPreview}`);
-    refresh();
-}
+    <div class="row">
+        <section class="panel span-7" aria-labelledby="history-title">
+            <div class="panel-head"><h2 id="history-title">Bridge delivery history</h2>
+                <p class="small">Most recent bridge upload attempts, newest first (up to 100 per session).</p></div>
+            <div class="panel-body"><div id="attempts" role="log" aria-label="Bridge delivery history">Loading delivery attempts…</div></div>
+        </section>
+        <section class="panel span-5" aria-labelledby="log-title">
+            <div class="panel-head"><h2 id="log-title">Activity log</h2>
+                <p class="small">Actions taken in this browser tab.</p></div>
+            <div class="panel-body"><div id="log" role="log" aria-label="Activity log"></div></div>
+        </section>
+    </div>
+</main>
+<footer><p class="small">OfflinePay is an educational simulator. It cannot move real money and must not be used for actual financial transactions.</p></footer>
 
-async function gossip() {
-    const r = await fetch('/api/mesh/gossip', {method: 'POST'}).then(r => r.json());
-    log(`🔄 Gossip: ${r.transfers} transfer(s) — ${JSON.stringify(r.deviceCounts)}`);
-    refresh();
-}
-
-async function flushBridges() {
-    const r = await fetch('/api/mesh/flush', {method: 'POST'}).then(r => r.json());
-    log(`📡 ${r.uploadsAttempted} bridge upload(s):`);
-    r.results.forEach(res => {
-        log(`   ${res.bridgeNode} packet ${res.packetId} → ${res.outcome}` +
-            (res.reason ? ` (${res.reason})` : ''));
-    });
-    refresh();
-}
-
-async function resetMesh() {
-    await fetch('/api/mesh/reset', {method: 'POST'});
-    log('🗑 mesh + idempotency cache cleared');
-    refresh();
-}
-
-refresh();
-setInterval(refresh, 3000);
-</script>
+<script src="/dashboard.js" defer></script>
 </body>
 </html>
