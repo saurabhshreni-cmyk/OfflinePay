@@ -67,7 +67,9 @@ public class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http, OperatorAccess access, LoginThrottle throttle)
+    SecurityFilterChain securityFilterChain(HttpSecurity http, OperatorAccess access, LoginThrottle throttle,
+            ClientAddress clients,
+            @Value("${offlinepay.operator.require-forwarded-https:false}") boolean requireForwardedHttps)
             throws Exception {
         http.csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -78,6 +80,9 @@ public class SecurityConfig {
         if (!access.required()) {
             return http.authorizeHttpRequests(a -> a.anyRequest().permitAll()).build();
         }
+        log.info("Client address source for lockout and rate limits: {}; credentials require an HTTPS-forwarded request: {}",
+                clients.trustedHeader() == null ? "TCP peer address" : "trusted header " + clients.trustedHeader(),
+                requireForwardedHttps);
         AuthenticationEntryPoint unauthorized = (request, response, error) -> {
             response.setStatus(401);
             response.setContentType("application/json");
@@ -89,7 +94,7 @@ public class SecurityConfig {
         return http
                 .httpBasic(b -> b.authenticationEntryPoint(unauthorized))
                 .exceptionHandling(e -> e.authenticationEntryPoint(unauthorized))
-                .addFilterBefore(new OperatorAuthFilter(throttle), BasicAuthenticationFilter.class)
+                .addFilterBefore(new OperatorAuthFilter(throttle, clients, requireForwardedHttps), BasicAuthenticationFilter.class)
                 .authorizeHttpRequests(a -> a
                         .requestMatchers("/health").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/server-key", "/api/accounts", "/api/transactions",

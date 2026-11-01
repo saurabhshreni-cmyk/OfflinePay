@@ -32,11 +32,13 @@ public class RequestGuardFilter extends OncePerRequestFilter {
     private static final int MAX_TRACKED_CLIENTS = 10_000;
 
     private final int limitPerMinute;
+    private final ClientAddress clients;
     private final Map<String, long[]> windows = new ConcurrentHashMap<>();
 
     public RequestGuardFilter(
-            @Value("${offlinepay.hosted.rate-limit-per-minute:0}") int limitPerMinute) {
+            @Value("${offlinepay.hosted.rate-limit-per-minute:0}") int limitPerMinute, ClientAddress clients) {
         this.limitPerMinute = limitPerMinute;
+        this.clients = clients;
     }
 
     @Override
@@ -52,7 +54,7 @@ public class RequestGuardFilter extends OncePerRequestFilter {
             return;
         }
         if (limitPerMinute > 0 && MUTATING.contains(request.getMethod())
-                && !allow(request.getRemoteAddr(), System.currentTimeMillis() / 60_000)) {
+                && !allow(clients.of(request), System.currentTimeMillis() / 60_000)) {
             reject(response, 429, "rate_limited",
                     "Too many simulator actions. Please wait a minute.", 60);
             return;

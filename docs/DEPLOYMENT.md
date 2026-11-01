@@ -37,7 +37,9 @@ These are exactly the variables the code reads.
 | `SERVER_ADDRESS` | Set to `0.0.0.0` (the image already does) | `127.0.0.1` | Bind address. Any non-loopback value forces operator authentication on. |
 | `RATE_LIMIT_PER_MINUTE` | Optional | code `0` (off); image `60` | Max POST/PUT/PATCH/DELETE calls to `/api` per client address per minute (429 after). Reads and `/health` are never limited. |
 | `HOSTED_RESET_MINUTES` | Optional | `0` (off) in both code and image | Restore seeded accounts, ledger, replay cache, journal and mesh every N minutes. **Off by default so demo state is never destroyed by surprise.** Set only if you want an unattended sandbox to self-clean. |
-| `FORWARD_HEADERS_STRATEGY` | Recommended `native` on Railway | `none` | Lets the app see the real client address behind the platform proxy. See "Client address caveat". |
+| `CLIENT_IP_HEADER` | **Strongly recommended on Railway: `X-Real-IP`** | empty (use the TCP peer address) | Name of the one header your edge proxy sets and overwrites with the real client address. Used for the rate limit and the sign-in lockout. Enable only when the app is reachable solely through that proxy. |
+| `OPERATOR_REQUIRE_HTTPS` | **Recommended on Railway: `true`** | `false` | When `true`, a request carrying credentials must have `X-Forwarded-Proto: https`, otherwise 403. Railway always sends `https`. |
+| `FORWARD_HEADERS_STRATEGY` | Leave unset on Railway | `none` | Spring's own forwarded-header handling. Not recommended on Railway: its proxy address range is undocumented and unstable, so Tomcat's trusted-proxy check cannot be configured reliably. The application does not need it. |
 
 `.env.example` lists these names with empty values. Never commit a real `.env` file (it is git-ignored).
 
@@ -60,6 +62,7 @@ Generate a strong credential locally and paste it into the host's variable form 
 
 - H2 **in memory** (`jdbc:h2:mem:upimesh`, `create-drop`). Accounts, ledger, sender keys, the server key, the replay cache and the mesh are lost on every restart or redeploy and the seeded demo state returns. There is no persistent financial record and no external database is needed.
 - Run **one replica only**. Settlement serialization, the replay cache, the login throttle and the mesh are process-local.
+- Keep Railway's optional "App Sleeping" setting off: a sleeping service restarts cold, which resets the simulator exactly like a restart.
 - Restart behaviour: the container restarts on failure (up to 3 times per `railway.json`); each restart resets the simulator and signs the operator out (credentials are never retained).
 
 ## Railway setup (prepared, not deployed)
@@ -77,31 +80,64 @@ Generate a strong credential locally and paste it into the host's variable form 
 Steps for the owner:
 
 1. In Railway: **New Project → Deploy from GitHub repo →** `saurabhshreni-cmyk/OfflinePay` (branch `main`). Railway detects the `Dockerfile` and `railway.json`; no custom build or start command is needed (the image's `ENTRYPOINT` is `java -jar app.jar`).
-2. Open the service → **Variables** and add `OPERATOR_PASSWORD` (generated value, 16+ characters) and `FORWARD_HEADERS_STRATEGY=native`. Leave `PORT` to Railway. Optionally add `HOSTED_RESET_MINUTES`. `SERVER_ADDRESS`, `RATE_LIMIT_PER_MINUTE` already have image defaults.
+2. Open the service → **Variables** and add `OPERATOR_PASSWORD` (generated value, 16+ characters), `CLIENT_IP_HEADER=X-Real-IP` and `OPERATOR_REQUIRE_HTTPS=true`. Leave `PORT` to Railway and leave `FORWARD_HEADERS_STRATEGY` unset. Optionally add `HOSTED_RESET_MINUTES`. `SERVER_ADDRESS` and `RATE_LIMIT_PER_MINUTE` already have image defaults.
 3. Confirm **Settings → Deploy**: health-check path `/health`, replicas 1.
 4. **Settings → Networking → Generate Domain** (HTTPS). Open it: you should see the dashboard with "Read-only view".
 5. Click an action (for example "Inject into mesh"), sign in with the operator password, and run a payment through relay → bridge upload.
 6. Check `https://<domain>/health` returns `UP`.
+6b. Check the startup log for `Client address source ... trusted header X-Real-IP; credentials require an HTTPS-forwarded request: true`.
 7. Share the URL freely for viewing; give the password only to people you trust. Rotate it by changing the variable and redeploying.
 
-Unverified assumptions (check on the first deploy): the `railway.json` keys against Railway's current schema; whether `FORWARD_HEADERS_STRATEGY=native` trusts Railway's proxy address ranges; memory limits (the image caps heap at 70% of container RAM); sleep/cold-start behaviour and pricing for your plan. Railway-specific behaviour described here comes from documentation, not from a test.
+Unverified assumptions (check on the first deploy): that Railway's edge really sends a distinct `X-Real-IP` per visitor to your service (see below), memory limits (the image caps heap at 70% of container RAM), and sleep/cold-start behaviour and pricing for your plan.
 
-## Client address caveat
+## Railway facts, forwarded headers and HTTPS
 
-The rate limit and the sign-in lockout are keyed by the client address the application sees. If the platform proxy is not trusted by `FORWARD_HEADERS_STRATEGY=native`, every visitor appears as the proxy's address and shares one bucket: a handful of wrong passwords from anyone could then lock **everyone, including you,** out of operator actions for 15 minutes (reads and `/health` keep working), and 60 mutating calls per minute is shared. If that happens, wait 15 minutes or restart the service, and consider raising `RATE_LIMIT_PER_MINUTE`.
+Checked against Railway's documentation on 2026-11-01 (links at the end). What is documented and what is not:
+
+| Topic | Source says | What OfflinePay does |
+| --- | --- | --- |
+| Config keys | `railway.json` supports `$schema`, `build.builder` (`RAILPACK` or `DOCKERFILE`), `build.dockerfilePath`, `deploy.healthcheckPath`, `deploy.healthcheckTimeout`, `deploy.restartPolicyType` (`ON_FAILURE`, `ALWAYS`, `NEVER`), `deploy.restartPolicyMaxRetries` and `deploy.numReplicas` (integer 1-200; checked in Railway's published JSON schema, since the docs page only shows it under `multiRegionConfig`) | The file uses only valid keys with valid values. Railway also builds with a Dockerfile whenever one exists. |
+| Health checks | Railway requests your path from hostname `healthcheck.railway.app`, treats any `2xx` as healthy, default timeout 300 s, and uses the injected `PORT`. Apps that restrict hosts must allow that hostname. | `/health` accepts any Host, is public, needs no credentials, is never rate-limited or locked out and ignores `X-Forwarded-Proto`. Timeout is set to 120 s. |
+| TLS | All traffic must be HTTPS (TLS 1.2+); plain HTTP GET is redirected to HTTPS with 301 and plain HTTP POST is converted to GET | Credentials are only accepted with `X-Forwarded-Proto: https` when `OPERATOR_REQUIRE_HTTPS=true`. |
+| `X-Forwarded-Proto` | Documented as always `https` | A value of `http` is always refused for credentialed requests; with `OPERATOR_REQUIRE_HTTPS=true` anything other than `https` (including a missing header) is refused. The app never treats a request as secure on its own. |
+| Client address | Documented: `X-Real-IP` identifies the client's remote IP. Railway staff (community forum) say the edge overwrites `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`, and that proxy address ranges are **not documented and not stable**. Other forum threads report cases where `X-Real-IP` showed an edge or CDN address. | With `CLIENT_IP_HEADER=X-Real-IP` the lockout and rate limit use that header. `X-Forwarded-For` is never read. Without the variable the app uses the TCP peer address, which a client cannot forge but which would be the proxy's address on Railway. |
+
+Why not `server.forward-headers-strategy=native`: Tomcat only honours forwarded headers from proxies in a configured address range, and Railway publishes no stable range. `framework` would trust headers from anyone. Both were rejected. `CLIENT_IP_HEADER` trusts exactly one header whose value must look like an IP address; anything else falls back to the peer address.
+
+Spoofing: the header is trustworthy only if every request reaches the app through Railway's edge. Do not enable `CLIENT_IP_HEADER` anywhere else (for example a plain `docker run -p`), because a client could then forge it and sidestep the lockout. On Railway the service is reachable only through its public domain (and private networking from your own project, which you are not using).
+
+Still unverified on a real Railway deploy: that `X-Real-IP` carries the visitor's address (and not an edge address) for your domain. Tests send simulated headers; they cannot prove Railway's behaviour. After deploying, sign in with a wrong password five times from your own connection, then confirm from a different network (for example a phone on mobile data) that sign-in still works. If it is locked, the header carries a shared address; see recovery below.
+
+## Lockout and rate limits
+
+- **Lockout:** 5 failed sign-ins from one client address lock that address for 15 minutes (429, `Retry-After`), even for the correct password. The counter resets on a successful sign-in or 15 minutes after the last failure. A visitor on a different address is unaffected (tested with two simulated addresses). The log line `Operator sign-in locked for client address <ip>` shows which address was locked.
+- **Rate limit:** `RATE_LIMIT_PER_MINUTE` (image default 60) limits POST/PUT/PATCH/DELETE calls to `/api` per client address per minute (429). GETs, the dashboard and `/health` are never limited. Unauthenticated mutations are rejected with 401 before reaching the limiter.
+- Both use the same client address, so with `CLIENT_IP_HEADER` unset on Railway every visitor would share one bucket.
+- State is in memory: both reset on restart.
+
+## Recovery if operator access is locked
+
+1. Wait for the lockout to expire (`Retry-After`, at most 15 minutes), or
+2. In Railway, restart the service (this clears the lockout, the ledger and the mesh), or
+3. If the password is lost, change `OPERATOR_PASSWORD` in Variables and redeploy.
+
+Visitors can still view the dashboard and `/health` throughout.
+
+Sources: [Railway config as code](https://docs.railway.com/reference/config-as-code), the [published JSON schema](https://backboard.railway.app/railway.schema.json), [healthchecks](https://docs.railway.com/reference/healthchecks), [public networking specs and limits](https://docs.railway.com/networking/public-networking/specs-and-limits), and Railway Station threads on [edge header handling](https://station.railway.com/questions/which-client-address-headers-does-the-ra-fb9e36d7) and [X-Forwarded-For / X-Real-IP trust](https://station.railway.com/questions/edge-proxy-x-forwarded-for-and-x-real-ip-c5a50049). Forum answers are community/staff statements, not a formal contract.
 
 ## Remaining risks (honest list)
 
 - A single shared password; anyone who learns it can operate the simulator. No per-user accounts, MFA or audit trail.
 - The Basic credential sits in the dashboard script's memory while signed in; a cross-site-scripting bug would expose it. The dashboard builds DOM with `textContent`, and a restrictive `Content-Security-Policy` for frames is set, but this was not penetration-tested.
-- Lockout and rate limits are in memory and per process; they are not a WAF or DDoS defence.
+- Lockout and rate limits are in memory and per process; they are not a WAF or DDoS defence. Their accuracy on Railway depends on `X-Real-IP` carrying the visitor's address (unverified until you deploy).
+- `CLIENT_IP_HEADER` must only be enabled behind the trusted edge; elsewhere the header is forgeable.
 - Read endpoints are public by design and reveal the (fake) balances and ledger.
 - The advisory ML score is synthetic-data evidence only and never settles or blocks a payment.
 - Not a production payment system; see [SECURITY.md](SECURITY.md).
 
 ## Verified locally (2026-11-01)
 
-Docker Desktop: `docker build` succeeds; without `OPERATOR_PASSWORD` the container exits with code 1 and a refusal message; with a throwaway password it runs as uid 10001, `/health` returns `UP` with the model available, anonymous `POST /api/mesh/gossip` returns 401 and the operator call returns 200; the password does not appear in the logs, the image history or the image environment. The same checks passed against the packaged JAR. None of this was run on Railway.
+Not on Railway. Docker Desktop: `docker build` succeeds; without `OPERATOR_PASSWORD`, and with a 9-character one, the container exits with code 1 and a refusal message that does not echo the value; with a throwaway password, `PORT=9191`, `CLIENT_IP_HEADER=X-Real-IP` and `OPERATOR_REQUIRE_HTTPS=true` it binds port 9191, runs as uid 10001, finds `/app/ml/model.json`, answers `/health` (also with `Host: healthcheck.railway.app` and without any proxy headers) with 200 and `UP`, returns 401 to an anonymous mutation, 200 to an operator mutation sent with `X-Forwarded-Proto: https` and 403 without it; the password is absent from logs, image history, image environment and page source. The packaged JAR with simulated Railway headers: five wrong passwords from address A gave 401 x5 then 429; correct credentials from A (also with a forged `X-Forwarded-For`) gave 429; correct credentials from address B gave 200; `/health` stayed 200. Automated tests cover two addresses, lockout, expiry and recovery (controllable clock), forged headers, malformed header values, per-address rate limits and HTTPS enforcement. Browsers: Chrome 156 and Edge 156 completed read-only, unauthorized-action, wrong and correct password, payment, ledger, detail, node-control, sign-out, mobile (390 px) and genuine 200% zoom (1280 and 390 px) checks.
 
 ## Troubleshooting
 
@@ -110,8 +146,9 @@ Docker Desktop: `docker build` succeeds; without `OPERATOR_PASSWORD` the contain
 | Container exits immediately; log says `OPERATOR_PASSWORD must be set…` or `…at least 16 characters` | The variable is missing or too short. Set it in Railway Variables and redeploy. |
 | Deploy never becomes healthy | App ignored `PORT` or bind is wrong; look for `Tomcat started on port` in the logs. |
 | Dashboard actions open the sign-in dialog repeatedly | Wrong password, or the credential expired after a restart. |
-| Sign-in says too many attempts (429) | Lockout is active; wait for `Retry-After` or restart. Check the proxy-trust caveat above. |
-| Sign-in says HTTPS required (403) | You used the plain-HTTP URL; use the HTTPS Railway domain. |
+| Sign-in says too many attempts (429) | Lockout is active; wait for `Retry-After` or restart. If strangers or other networks are also locked, `CLIENT_IP_HEADER` is missing or the header carries a shared address. |
+| Sign-in says HTTPS required (403) | You used the plain-HTTP URL, or `OPERATOR_REQUIRE_HTTPS=true` is set but the request did not come through Railway's HTTPS edge (for example a direct request). Use the HTTPS Railway domain. |
+| Health check fails with status 400 or "service unavailable" | The app must listen on the injected `PORT` and bind `0.0.0.0`; check for `Tomcat started on port`. The app does not restrict hosts. |
 | `riskModel: unavailable` | `ml/model.json` missing from the working directory; the preview says unavailable and payments still work. |
 | Balances reset unexpectedly | Restart or redeploy, or `HOSTED_RESET_MINUTES` firing. Set it to `0` or remove it. |
 | `mvnw: not found` / `^M` errors in the Docker build | A Windows line-ending copy of `mvnw`; `.gitattributes` forces LF and the Dockerfile strips `\r`. |

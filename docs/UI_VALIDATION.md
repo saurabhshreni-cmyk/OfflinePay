@@ -4,6 +4,10 @@
 
 Hosted mode (packaged JAR on loopback with a temporary password) in the built-in browser: the dashboard loads with a "Read-only view" label; clicking an action opens the sign-in dialog; a wrong password shows "Incorrect operator credentials." and clears the field; the correct password closes the dialog, shows "Operator signed in", and a relay round succeeds; no credential appears in the page source, URL, cookies, localStorage or sessionStorage. At a 375 px viewport the dialog fits (18-357 px) with no horizontal page scroll. Local open mode (no password): Chrome 156 and Edge 156 harness PASS (paged ledger, filters, detail, preview, topology, reset, duplicate, mobile). Not rechecked in this pass: 200% zoom and screen-reader behaviour of the new dialog.
 
+## Hosted-mode browser re-check (2026-11-01, second pass)
+
+Packaged JAR with a temporary operator password, Chrome 156 and Edge 156 (Playwright, headless): read-only label, unauthorized action opens the sign-in dialog without mutating, wrong then correct password, a payment through inject, relay and bridge upload into the ledger, transaction detail dialog, node disconnect and reconnect, sign-out blocking actions again, no credential in the page, URL, cookies or storage, 390 px mobile viewport (dialog fits, no horizontal scroll). Genuine 200% browser zoom (profile default zoom level, device pixel ratio 2.5) at 1280 px and 390 px windows: no horizontal overflow and the dialog fits (Chrome CSS widths 633 and 251; Edge 629 and 247). Windows Narrator announcements were not observed and remain unverified.
+
 ## Dashboard redesign checks — 2026-11-01
 
 The dashboard was redesigned (light "ledger paper" palette, dark masthead, system fonts, stepper-style payment flow, status
