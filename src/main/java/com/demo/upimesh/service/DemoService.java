@@ -1,6 +1,7 @@
 package com.demo.upimesh.service;
 
 import com.demo.upimesh.crypto.HybridCryptoService;
+import com.demo.upimesh.crypto.DemoSenderKeys;
 import com.demo.upimesh.crypto.ServerKeyHolder;
 import com.demo.upimesh.model.Account;
 import com.demo.upimesh.model.AccountRepository;
@@ -30,9 +31,10 @@ public class DemoService {
     @Autowired private AccountRepository accounts;
     @Autowired private HybridCryptoService crypto;
     @Autowired private ServerKeyHolder serverKey;
+    @Autowired private DemoSenderKeys senderKeys;
 
     @PostConstruct
-    public void seedAccounts() {
+    public void seedAccounts() throws java.security.GeneralSecurityException {
         if (accounts.count() == 0) {
             accounts.save(new Account("alice@demo", "Alice",   new BigDecimal("5000.00")));
             accounts.save(new Account("bob@demo",   "Bob",     new BigDecimal("1000.00")));
@@ -40,6 +42,7 @@ public class DemoService {
             accounts.save(new Account("dave@demo",  "Dave",    new BigDecimal("500.00")));
             log.info("Seeded 4 demo accounts");
         }
+        for (Account account : accounts.findAll()) senderKeys.register(account.getVpa());
     }
 
     /**
@@ -54,6 +57,13 @@ public class DemoService {
      */
     public MeshPacket createPacket(String senderVpa, String receiverVpa,
                                    BigDecimal amount, String pin, int ttl) throws Exception {
+        if (senderVpa == null || receiverVpa == null || senderVpa.equals(receiverVpa)
+                || !accounts.existsById(senderVpa) || !accounts.existsById(receiverVpa)
+                || amount == null || amount.signum() <= 0 || amount.scale() > 2
+                || amount.compareTo(new BigDecimal("1000000")) > 0 || ttl < 0 || ttl > 16
+                || pin == null || !pin.matches("[0-9]{4}")) {
+            throw new IllegalArgumentException("Use distinct demo accounts, a positive amount up to 1000000 with at most two decimals, TTL 0–16 and a four-digit demo PIN");
+        }
         PaymentInstruction instruction = new PaymentInstruction(
                 senderVpa,
                 receiverVpa,
@@ -70,6 +80,7 @@ public class DemoService {
         packet.setTtl(ttl);
         packet.setCreatedAt(Instant.now().toEpochMilli());
         packet.setCiphertext(ciphertext);
+        packet.setSignature(senderKeys.sign(senderVpa, ciphertext));
         return packet;
     }
 

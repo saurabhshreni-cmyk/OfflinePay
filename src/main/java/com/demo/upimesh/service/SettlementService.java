@@ -36,6 +36,14 @@ public class SettlementService {
     public Transaction settle(PaymentInstruction instruction, String packetHash,
                               String bridgeNodeId, int hopCount) {
 
+        if (instruction.getSenderVpa() == null || instruction.getReceiverVpa() == null
+                || instruction.getSenderVpa().equals(instruction.getReceiverVpa())
+                || instruction.getAmount() == null || instruction.getAmount().signum() <= 0
+                || instruction.getAmount().scale() > 2
+                || instruction.getAmount().compareTo(new BigDecimal("1000000")) > 0) {
+            throw new IllegalArgumentException("Invalid payment instruction");
+        }
+
         Account sender = accounts.findById(instruction.getSenderVpa())
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Unknown sender VPA: " + instruction.getSenderVpa()));

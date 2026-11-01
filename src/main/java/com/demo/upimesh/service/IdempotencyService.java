@@ -39,6 +39,15 @@ public class IdempotencyService {
         return prev == null;
     }
 
+    /**
+     * Give back a claim whose settlement did not commit, so a later redelivery of the same
+     * packet is processed rather than dropped as a duplicate. Never call this after a
+     * successful settlement.
+     */
+    public void release(String packetHash) {
+        seen.remove(packetHash);
+    }
+
     public int size() {
         return seen.size();
     }

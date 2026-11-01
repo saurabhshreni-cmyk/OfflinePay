@@ -129,12 +129,12 @@ public class HybridCryptoService {
      * SHA-256 of the ciphertext. THIS is the idempotency key.
      *
      * Why ciphertext and not packetId? Because intermediates can rewrite packetId
-     * but cannot forge a valid ciphertext for a different payload. Two delivered
-     * copies of the same packet have identical ciphertexts, hence identical hashes.
+     * and the server verifies sender signatures separately. Hash decoded bytes so
+     * equivalent Base64 spellings still identify the same encrypted packet.
      */
     public String hashCiphertext(String base64Ciphertext) throws Exception {
         MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
-        byte[] hash = sha256.digest(base64Ciphertext.getBytes());
+        byte[] hash = sha256.digest(Base64.getDecoder().decode(base64Ciphertext));
         StringBuilder hex = new StringBuilder();
         for (byte b : hash) {
             hex.append(String.format("%02x", b));

@@ -1,13 +1,15 @@
 package com.demo.upimesh.service;
 
 import com.demo.upimesh.crypto.HybridCryptoService;
+import com.demo.upimesh.crypto.DemoSenderKeys;
+import com.demo.upimesh.model.TransactionRepository;
 import com.demo.upimesh.model.MeshPacket;
 import com.demo.upimesh.model.PaymentInstruction;
 import com.demo.upimesh.model.Transaction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -17,35 +19,64 @@ import java.time.Instant;
  * bridge node:
  *
  *   1. Hash the ciphertext.
- *   2. Try to claim that hash via the idempotency cache.
- *      - If already claimed: this is a duplicate. Drop it.
- *   3. Decrypt the ciphertext with the server's private key.
+ *   2. Decrypt the ciphertext with the server's private key.
  *      - If decryption fails: tampered or junk. Reject.
- *   4. Check freshness — reject if signedAt is too old (replay protection).
- *   5. Hand off to SettlementService for the actual debit/credit.
+ *   3. Verify the simulated sender signature and freshness.
+ *   4. Check the ledger and atomically claim the hash (duplicate protection).
+ *   5. Hand off to SettlementService for debit/credit and preserve its outcome.
  */
 @Service
 public class BridgeIngestionService {
 
     private static final Logger log = LoggerFactory.getLogger(BridgeIngestionService.class);
 
-    @Autowired private HybridCryptoService crypto;
-    @Autowired private IdempotencyService idempotency;
-    @Autowired private SettlementService settlement;
+    private final HybridCryptoService crypto;
+    private final IdempotencyService idempotency;
+    private final SettlementService settlement;
+    private final DemoSenderKeys senderKeys;
+    private final TransactionRepository transactions;
+    private final SimulationJournal journal;
+    private final long maxAgeSeconds;
 
-    @Value("${upi.mesh.packet-max-age-seconds:86400}")
-    private long maxAgeSeconds;
+    /**
+     * Settlements run one at a time inside this JVM. The simulator is a single process, so
+     * this removes optimistic-lock collisions between distinct payments that touch the same
+     * account; the @Version column on Account remains as a second safeguard. A multi-instance
+     * deployment would need database-level locking instead.
+     */
+    private final Object settlementLock = new Object();
+
+    public BridgeIngestionService(HybridCryptoService crypto, IdempotencyService idempotency,
+            SettlementService settlement, DemoSenderKeys senderKeys,
+            TransactionRepository transactions, SimulationJournal journal,
+            @Value("${upi.mesh.packet-max-age-seconds:86400}") long maxAgeSeconds) {
+        this.crypto = crypto;
+        this.idempotency = idempotency;
+        this.settlement = settlement;
+        this.senderKeys = senderKeys;
+        this.transactions = transactions;
+        this.journal = journal;
+        this.maxAgeSeconds = maxAgeSeconds;
+    }
+
+    /** Run an action while no settlement is in progress (used by the hosted-sandbox reset). */
+    public void runExclusively(Runnable action) {
+        synchronized (settlementLock) { action.run(); }
+    }
 
     public IngestResult ingest(MeshPacket packet, String bridgeNodeId, int hopCount) {
-        try {
-            String packetHash = crypto.hashCiphertext(packet.getCiphertext());
+        IngestResult result = process(packet, bridgeNodeId, hopCount);
+        journal.record(packet, result, bridgeNodeId, hopCount);
+        return result;
+    }
 
-            // ---- Idempotency gate ----
-            if (!idempotency.claim(packetHash)) {
-                log.info("DUPLICATE packet {} from bridge {} — dropped",
-                        packetHash.substring(0, 12) + "...", bridgeNodeId);
-                return IngestResult.duplicate(packetHash);
+    private IngestResult process(MeshPacket packet, String bridgeNodeId, int hopCount) {
+        try {
+            if (packet == null || packet.getCiphertext() == null || packet.getCiphertext().length() > 16384
+                    || hopCount < 0 || hopCount > 64) {
+                return IngestResult.invalid("?", "invalid_packet");
             }
+            String packetHash = crypto.hashCiphertext(packet.getCiphertext());
 
             // ---- Decrypt ----
             PaymentInstruction instruction;
@@ -56,6 +87,11 @@ public class BridgeIngestionService {
                         packetHash.substring(0, 12) + "...", e.getMessage());
                 return IngestResult.invalid(packetHash, "decryption_failed");
             }
+
+            if (!senderKeys.verify(instruction.getSenderVpa(), packet.getCiphertext(), packet.getSignature())) {
+                return IngestResult.invalid(packetHash, "invalid_signature");
+            }
+            if (instruction.getSignedAt() == null) return IngestResult.invalid(packetHash, "invalid_instruction");
 
             // ---- Freshness check (replay protection) ----
             long ageSeconds = (Instant.now().toEpochMilli() - instruction.getSignedAt()) / 1000;
@@ -68,13 +104,35 @@ public class BridgeIngestionService {
                 return IngestResult.invalid(packetHash, "future_dated");
             }
 
+            // Authenticate before claiming: forged signatures must not poison valid delivery.
+            if (transactions.existsByPacketHash(packetHash) || !idempotency.claim(packetHash)) {
+                return IngestResult.duplicate(packetHash);
+            }
+
             // ---- Settle ----
-            Transaction tx = settlement.settle(instruction, packetHash, bridgeNodeId, hopCount);
+            Transaction tx;
+            try {
+                synchronized (settlementLock) {
+                    tx = settlement.settle(instruction, packetHash, bridgeNodeId, hopCount);
+                }
+            } catch (DataIntegrityViolationException alreadyPersisted) {
+                // The unique packet-hash index fired: this packet is already in the ledger.
+                return IngestResult.duplicate(packetHash);
+            } catch (RuntimeException failed) {
+                // Nothing was committed, so free the claim and let a redelivery retry.
+                idempotency.release(packetHash);
+                throw failed;
+            }
+            if (tx.getStatus() == Transaction.Status.REJECTED) {
+                return new IngestResult("REJECTED", packetHash, "insufficient_funds", tx.getId());
+            }
             return IngestResult.settled(packetHash, tx);
 
+        } catch (IllegalArgumentException e) {
+            return IngestResult.invalid("?", "invalid_packet");
         } catch (Exception e) {
             log.error("Ingestion error: {}", e.getMessage(), e);
-            return IngestResult.invalid("?", "internal_error: " + e.getMessage());
+            return IngestResult.invalid("?", "internal_error");
         }
     }
 

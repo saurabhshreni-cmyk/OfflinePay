@@ -15,7 +15,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public class VirtualDevice {
 
     private final String deviceId;
-    private final boolean hasInternet;
+    private volatile boolean hasInternet;
+    private volatile boolean connected = true;
     private final Map<String, MeshPacket> heldPackets = new ConcurrentHashMap<>();
 
     public VirtualDevice(String deviceId, boolean hasInternet) {
@@ -25,6 +26,9 @@ public class VirtualDevice {
 
     public String getDeviceId() { return deviceId; }
     public boolean hasInternet() { return hasInternet; }
+    public void setHasInternet(boolean value) { hasInternet = value; }
+    public boolean isConnected() { return connected; }
+    public void setConnected(boolean value) { connected = value; }
 
     public void hold(MeshPacket packet) {
         heldPackets.putIfAbsent(packet.getPacketId(), packet);

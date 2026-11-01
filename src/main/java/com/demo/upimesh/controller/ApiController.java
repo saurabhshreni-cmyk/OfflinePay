@@ -5,9 +5,13 @@ import com.demo.upimesh.model.*;
 import com.demo.upimesh.service.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.*;
 
 /**
@@ -16,7 +20,7 @@ import java.util.*;
  * The endpoints split into three groups:
  *   /api/server-key      → so simulated senders can fetch the server's public key
  *   /api/mesh/*          → simulator endpoints (inject, gossip, flush)
- *   /api/bridge/ingest   → THE real production endpoint a real bridge node would hit
+ *   /api/bridge/ingest   → local simulator packet ingestion
  *   /api/accounts, /api/transactions → for the dashboard
  */
 @RestController
@@ -30,6 +34,7 @@ public class ApiController {
     @Autowired private AccountRepository accountRepo;
     @Autowired private TransactionRepository txRepo;
     @Autowired private IdempotencyService idempotency;
+    @Autowired private SimulationJournal journal;
 
     // ------------------------------------------------------------------ key
 
@@ -56,6 +61,7 @@ public class ApiController {
 
         String startDevice = req.startDevice == null ? "phone-alice" : req.startDevice;
         mesh.inject(startDevice, packet);
+        journal.injected(packet, req.senderVpa);
 
         return ResponseEntity.ok(Map.of(
                 "packetId", packet.getPacketId(),
@@ -83,14 +89,19 @@ public class ApiController {
             deviceData.add(Map.of(
                     "deviceId", d.getDeviceId(),
                     "hasInternet", d.hasInternet(),
+                    "connected", d.isConnected(),
                     "packetCount", d.packetCount(),
                     "packetIds", d.getHeldPackets().stream()
                             .map(p -> p.getPacketId().substring(0, 8))
                             .toList()
             ));
         }
+        var observation = mesh.lastRoundObservation();
         return Map.of(
                 "devices", deviceData,
+                "hasObservedRound", observation.available(),
+                "lastRoundTransfers", observation.transfers(),
+                "lastRoundTransferCount", observation.totalTransfers(),
                 "idempotencyCacheSize", idempotency.size()
         );
     }
@@ -98,6 +109,7 @@ public class ApiController {
     @PostMapping("/mesh/gossip")
     public Map<String, Object> meshGossip() {
         MeshSimulatorService.GossipResult r = mesh.gossipOnce();
+        journal.round();
         return Map.of(
                 "transfers", r.transfers(),
                 "deviceCounts", r.deviceCounts()
@@ -120,7 +132,7 @@ public class ApiController {
         // Upload them in parallel to actually exercise concurrent idempotency.
         uploads.parallelStream().forEach(up -> {
             BridgeIngestionService.IngestResult r =
-                    bridge.ingest(up.packet(), up.bridgeNodeId(), 5 - up.packet().getTtl());
+                    bridge.ingest(up.packet(), up.bridgeNodeId(), up.packet().getHopCount());
             synchronized (results) {
                 results.add(Map.of(
                         "bridgeNode", up.bridgeNodeId(),
@@ -141,16 +153,15 @@ public class ApiController {
     @PostMapping("/mesh/reset")
     public Map<String, Object> meshReset() {
         mesh.resetMesh();
-        idempotency.clear();
-        return Map.of("status", "mesh and idempotency cache cleared");
+        journal.clearPending();
+        return Map.of("status", "mesh packets cleared; ledger, balances and replay protection retained");
     }
 
     // -------------------------------------------------------------- bridge
 
     /**
-     * THE PRODUCTION ENDPOINT.
-     * In a real deployment, the Android app's bridge logic POSTs here whenever
-     * the device has internet and is holding mesh packets.
+     * Local simulator ingestion. Requires a signature from a registered demo sender;
+     * this endpoint is not a production banking or authenticated human-user API.
      */
     @PostMapping("/bridge/ingest")
     public ResponseEntity<?> ingest(
@@ -159,7 +170,8 @@ public class ApiController {
             @RequestHeader(value = "X-Hop-Count", defaultValue = "0") int hopCount) {
 
         BridgeIngestionService.IngestResult r = bridge.ingest(packet, bridgeNodeId, hopCount);
-        return ResponseEntity.ok(r);
+        return ResponseEntity.status("INVALID".equals(r.outcome()) ? 400 :
+                "REJECTED".equals(r.outcome()) ? 422 : 200).body(r);
     }
 
     // ------------------------------------------------------------- accounts
@@ -170,7 +182,91 @@ public class ApiController {
     }
 
     @GetMapping("/transactions")
-    public List<Transaction> listTransactions() {
-        return txRepo.findTop20ByOrderByIdDesc();
+    public List<TransactionSummary> listTransactions() {
+        return txRepo.findTop20ByOrderByIdDesc().stream().map(TransactionSummary::from).toList();
+    }
+
+    public record TransactionSummary(long id, String senderVpa, String receiverVpa,
+            BigDecimal amount, Instant signedAt, Instant settledAt, String bridgeNodeId,
+            int hopCount, Transaction.Status status) {
+        static TransactionSummary from(Transaction tx) {
+            return new TransactionSummary(tx.getId(), tx.getSenderVpa(), tx.getReceiverVpa(),
+                    tx.getAmount(), tx.getSignedAt(), tx.getSettledAt(), tx.getBridgeNodeId(),
+                    tx.getHopCount(), tx.getStatus());
+        }
+    }
+
+    @GetMapping("/transactions/page")
+    public Map<String, Object> transactionPage(@RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "ALL") String status,
+            @RequestParam(defaultValue = "") String account) {
+        if (page < 0) throw new IllegalArgumentException("Page must be nonnegative");
+        Transaction.Status selected = null;
+        if (!"ALL".equals(status)) {
+            try { selected = Transaction.Status.valueOf(status); }
+            catch (IllegalArgumentException error) { throw new IllegalArgumentException("Invalid transaction status"); }
+        }
+        String query = account.trim().toLowerCase(Locale.ROOT);
+        if (query.length() > 100) throw new IllegalArgumentException("Account filter is too long");
+        final Transaction.Status wanted = selected;
+        Specification<Transaction> filters = (root, criteria, cb) -> {
+            var matches = new ArrayList<jakarta.persistence.criteria.Predicate>();
+            if (wanted != null) matches.add(cb.equal(root.get("status"), wanted));
+            if (!query.isEmpty()) {
+                String literal = "%" + query.replace("\\", "\\\\").replace("%", "\\%")
+                        .replace("_", "\\_") + "%";
+                matches.add(cb.or(cb.like(cb.lower(root.get("senderVpa")), literal, '\\'),
+                        cb.like(cb.lower(root.get("receiverVpa")), literal, '\\')));
+            }
+            return cb.and(matches.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        };
+        var paging = PageRequest.of(page, 20, Sort.by(Sort.Direction.DESC, "id"));
+        var result = txRepo.findAll(filters, paging);
+        int actualPage = result.getTotalPages() > 0 && page >= result.getTotalPages()
+                ? result.getTotalPages() - 1 : page;
+        if (actualPage != page) result = txRepo.findAll(filters,
+                PageRequest.of(actualPage, 20, Sort.by(Sort.Direction.DESC, "id")));
+        return Map.of("items", result.getContent().stream().map(TransactionSummary::from).toList(),
+                "page", actualPage, "pageSize", 20,
+                "totalItems", result.getTotalElements(), "totalPages", result.getTotalPages());
+    }
+
+    public record TransactionDetail(long id, String senderVpa, String receiverVpa,
+            BigDecimal amount, Instant signedAt, Instant processedAt, Transaction.Status status,
+            String bridgeNodeId, int hopCount) {
+        static TransactionDetail from(Transaction tx) {
+            return new TransactionDetail(tx.getId(), tx.getSenderVpa(), tx.getReceiverVpa(),
+                    tx.getAmount(), tx.getSignedAt(), tx.getSettledAt(), tx.getStatus(),
+                    tx.getBridgeNodeId(), tx.getHopCount());
+        }
+    }
+
+    @GetMapping("/transactions/{id}")
+    public ResponseEntity<?> transactionDetail(@PathVariable long id) {
+        if (id <= 0) return ResponseEntity.badRequest().body(Map.of("message", "Transaction ID must be positive"));
+        return txRepo.findById(id)
+                .<ResponseEntity<?>>map(tx -> ResponseEntity.ok()
+                        .header("Cache-Control", "no-store").body(TransactionDetail.from(tx)))
+                .orElseGet(() -> ResponseEntity.status(404).body(Map.of("message", "Transaction not found")));
+    }
+
+    @PutMapping("/mesh/nodes/{id}")
+    public Map<String, Object> configureNode(@PathVariable String id, @RequestBody NodeRequest req) {
+        mesh.configure(id, req.connected(), req.hasInternet());
+        return meshState();
+    }
+    public record NodeRequest(boolean connected, boolean hasInternet) {}
+
+    @GetMapping("/dashboard")
+    public Map<String, Object> dashboard() {
+        var txs = txRepo.findAll();
+        long settled = txs.stream().filter(t -> t.getStatus() == Transaction.Status.SETTLED).count();
+        BigDecimal total = txs.stream().filter(t -> t.getStatus() == Transaction.Status.SETTLED)
+                .map(Transaction::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return Map.of("transactions", txs.size(), "settled", settled,
+                "rejected", txs.size() - settled, "settledValue", total,
+                "activeNodes", mesh.getDevices().stream().filter(VirtualDevice::isConnected).count(),
+                "offlineNodes", mesh.getDevices().stream().filter(d -> !d.isConnected()).count(),
+                "journal", journal.snapshot());
     }
 }

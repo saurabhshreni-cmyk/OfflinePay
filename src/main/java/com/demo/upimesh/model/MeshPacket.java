@@ -31,6 +31,9 @@ public class MeshPacket {
     @NotBlank
     private String ciphertext; // base64(RSA-encrypted AES key + AES-GCM ciphertext)
 
+    private String signature; // Ed25519 signature from the simulated sender
+    private int hopCount; // Actual simulator forwarding count; untrusted on external input
+
     public MeshPacket() {}
 
     public String getPacketId() { return packetId; }
@@ -44,4 +47,8 @@ public class MeshPacket {
 
     public String getCiphertext() { return ciphertext; }
     public void setCiphertext(String ciphertext) { this.ciphertext = ciphertext; }
+    public String getSignature() { return signature; }
+    public void setSignature(String signature) { this.signature = signature; }
+    public int getHopCount() { return hopCount; }
+    public void setHopCount(int hopCount) { this.hopCount = hopCount; }
 }

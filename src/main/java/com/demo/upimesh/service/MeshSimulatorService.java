@@ -25,6 +25,8 @@ public class MeshSimulatorService {
     private static final Logger log = LoggerFactory.getLogger(MeshSimulatorService.class);
 
     private final Map<String, VirtualDevice> devices = new ConcurrentHashMap<>();
+    private List<ObservedTransfer> lastRoundTransfers = null;
+    private int lastRoundTransferCount;
 
     public MeshSimulatorService() {
         // Default scenario: 4 offline phones in a basement, 1 phone outside with 4G
@@ -40,7 +42,7 @@ public class MeshSimulatorService {
     }
 
     public Collection<VirtualDevice> getDevices() {
-        return devices.values();
+        return devices.values().stream().sorted(Comparator.comparing(VirtualDevice::getDeviceId)).toList();
     }
 
     public VirtualDevice getDevice(String id) {
@@ -50,9 +52,10 @@ public class MeshSimulatorService {
     /**
      * Sender drops a packet into the mesh by handing it to their own device.
      */
-    public void inject(String senderDeviceId, MeshPacket packet) {
+    public synchronized void inject(String senderDeviceId, MeshPacket packet) {
         VirtualDevice sender = devices.get(senderDeviceId);
         if (sender == null) throw new IllegalArgumentException("Unknown device: " + senderDeviceId);
+        if (!sender.isConnected()) throw new IllegalArgumentException("Sender device disconnected");
         sender.hold(packet);
         log.info("Packet {} injected at {} (TTL={})",
                 packet.getPacketId().substring(0, 8), senderDeviceId, packet.getTtl());
@@ -67,9 +70,10 @@ public class MeshSimulatorService {
      * For the demo we let everyone gossip with everyone in one round, which
      * is equivalent to "fast-forward N rounds of pairwise gossip".
      */
-    public GossipResult gossipOnce() {
+    public synchronized GossipResult gossipOnce() {
         int transfers = 0;
-        List<VirtualDevice> deviceList = new ArrayList<>(devices.values());
+        List<ObservedTransfer> observed = new ArrayList<>();
+        List<VirtualDevice> deviceList = new ArrayList<>(getDevices());
 
         // Snapshot what each device holds at the start of this round, so
         // we don't gossip the same packet through 5 devices in 1 step.
@@ -79,22 +83,30 @@ public class MeshSimulatorService {
         }
 
         for (VirtualDevice src : deviceList) {
+            if (!src.isConnected()) continue;
             for (MeshPacket pkt : snapshot.get(src.getDeviceId())) {
                 if (pkt.getTtl() <= 0) continue;
                 for (VirtualDevice dst : deviceList) {
                     if (dst == src) continue;
+                    if (!dst.isConnected()) continue;
                     if (dst.holds(pkt.getPacketId())) continue;
                     MeshPacket copy = new MeshPacket();
                     copy.setPacketId(pkt.getPacketId());
                     copy.setTtl(pkt.getTtl() - 1);
                     copy.setCreatedAt(pkt.getCreatedAt());
                     copy.setCiphertext(pkt.getCiphertext());
+                    copy.setSignature(pkt.getSignature());
+                    copy.setHopCount(pkt.getHopCount() + 1);
                     dst.hold(copy);
                     transfers++;
+                    if (observed.size() < 100) observed.add(new ObservedTransfer(
+                            src.getDeviceId(), dst.getDeviceId(), pkt.getPacketId().substring(0, 8)));
                 }
             }
         }
 
+        lastRoundTransfers = List.copyOf(observed);
+        lastRoundTransferCount = transfers;
         log.info("Gossip round complete: {} packet transfers", transfers);
         return new GossipResult(transfers, snapshotMap());
     }
@@ -111,10 +123,10 @@ public class MeshSimulatorService {
      * Returns all packets held by devices with internet — these are what would
      * be uploaded to the backend the moment they reach connectivity.
      */
-    public List<BridgeUpload> collectBridgeUploads() {
+    public synchronized List<BridgeUpload> collectBridgeUploads() {
         List<BridgeUpload> out = new ArrayList<>();
         for (VirtualDevice d : devices.values()) {
-            if (!d.hasInternet()) continue;
+            if (!d.hasInternet() || !d.isConnected()) continue;
             for (MeshPacket pkt : d.getHeldPackets()) {
                 out.add(new BridgeUpload(d.getDeviceId(), pkt));
             }
@@ -122,10 +134,33 @@ public class MeshSimulatorService {
         return out;
     }
 
-    public void resetMesh() {
+    public synchronized void resetMesh() {
         devices.values().forEach(VirtualDevice::clear);
+        lastRoundTransfers = null;
+        lastRoundTransferCount = 0;
+    }
+
+    /** Rebuild the five default phones (clears packets and node settings). */
+    public synchronized void restoreDefaults() {
+        devices.clear();
+        seedDefaultDevices();
+        lastRoundTransfers = null;
+        lastRoundTransferCount = 0;
+    }
+
+    public synchronized void configure(String id, boolean connected, boolean internet) {
+        VirtualDevice device = devices.get(id);
+        if (device == null) throw new IllegalArgumentException("Unknown device");
+        device.setConnected(connected);
+        device.setHasInternet(internet);
     }
 
     public record GossipResult(int transfers, Map<String, Integer> deviceCounts) {}
+    public record ObservedTransfer(String from, String to, String packetId) {}
+    public record RoundObservation(boolean available, List<ObservedTransfer> transfers, int totalTransfers) {}
+    public synchronized RoundObservation lastRoundObservation() {
+        return new RoundObservation(lastRoundTransfers != null,
+                lastRoundTransfers == null ? List.of() : lastRoundTransfers, lastRoundTransferCount);
+    }
     public record BridgeUpload(String bridgeNodeId, MeshPacket packet) {}
 }
