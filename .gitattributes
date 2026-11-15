@@ -5,3 +5,5 @@ mvnw text eol=lf
 *.cmd text eol=crlf
 *.png binary
 *.mp4 binary
+# Hashed by the ML parity tests: keep the bytes exactly as generated on every platform.
+ml/model.json -text
