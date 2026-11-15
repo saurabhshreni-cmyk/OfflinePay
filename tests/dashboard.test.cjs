@@ -280,3 +280,27 @@ test('request exposes the HTTP status of an unauthorized response without leakin
     await assert.rejects(() => OfflinePay.request('/api/mesh/gossip', { method: 'POST' }, fetcher),
         error => error.status === 401 && error.message === 'Operator sign-in required.');
 });
+
+test('bridge upload outcome is summarized with a tone for the notification', () => {
+    const { flushOutcome } = require('../src/main/resources/static/dashboard.js');
+    assert.deepEqual(flushOutcome({ uploadsAttempted: 0, results: [] }).tone, 'info');
+    assert.match(flushOutcome({ uploadsAttempted: 0, results: [] }).message, /Nothing to upload/);
+    const settled = flushOutcome({ uploadsAttempted: 3, results: [
+        { outcome: 'SETTLED' }, { outcome: 'DUPLICATE_DROPPED' }, { outcome: 'DUPLICATE_DROPPED' }] });
+    assert.equal(settled.tone, 'ok');
+    assert.equal(settled.message, 'Bridge upload: 1 settled, 2 duplicates dropped.');
+    const rejected = flushOutcome({ uploadsAttempted: 2, results: [{ outcome: 'REJECTED' }, { outcome: 'SETTLED' }] });
+    assert.equal(rejected.tone, 'bad');
+    assert.equal(flushOutcome({ uploadsAttempted: 1, results: [{ outcome: 'DUPLICATE_DROPPED' }] }).message,
+        'Bridge upload: 1 duplicate dropped.');
+    assert.equal(flushOutcome(undefined).tone, 'info');
+});
+test('summary metrics are toned only when a meaningful count is non-zero', () => {
+    const { metricTone } = require('../src/main/resources/static/dashboard.js');
+    assert.equal(metricTone('Settled transactions', 3), 'ok');
+    assert.equal(metricTone('Settled transactions', 0), '');
+    assert.equal(metricTone('Rejected transactions', 1), 'bad');
+    assert.equal(metricTone('Awaiting valid delivery', 2), 'warn');
+    assert.equal(metricTone('Connected nodes', 5), '');
+    assert.equal(metricTone('Simulated settled value', '₹10.00'), '');
+});

@@ -1,5 +1,10 @@
 # OfflinePay — Offline Payment Network Simulator
 
+[![CI](https://github.com/saurabhshreni-cmyk/OfflinePay/actions/workflows/ci.yml/badge.svg)](https://github.com/saurabhshreni-cmyk/OfflinePay/actions/workflows/ci.yml)
+![Java 17+](https://img.shields.io/badge/Java-17%2B-2f4b6e)
+![Spring Boot 3.3](https://img.shields.io/badge/Spring%20Boot-3.3-0b5d56)
+![Educational simulator](https://img.shields.io/badge/scope-educational%20simulator-6b4f00)
+
 > **OfflinePay is an educational network and payment simulator. It does not connect to UPI, banks, real payment rails, or financial institutions. It cannot transfer real money and must not be used for actual financial transactions.**
 
 ![OfflinePay dashboard](docs/images/dashboard-overview.png)
@@ -8,7 +13,7 @@ OfflinePay simulates how a payment instruction could travel from a sender with n
 
 - **Repository:** [github.com/saurabhshreni-cmyk/OfflinePay](https://github.com/saurabhshreni-cmyk/OfflinePay)
 - **Demo video:** [OfflinePay_Demo.mp4](https://github.com/saurabhshreni-cmyk/OfflinePay/releases/download/demo-video/OfflinePay_Demo.mp4) (3:22, 1280×720, captions, no audio; also on the [release page](https://github.com/saurabhshreni-cmyk/OfflinePay/releases/tag/demo-video)). Regenerate it with `scripts/record-demo.cjs` (see [docs/DEMO.md](docs/DEMO.md)).
-- **Hosted application:** _not deployed yet (deployment pending — see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md))_
+- **Hosted application:** _not deployed yet._ A free Render blueprint (`render.yaml`) and a Railway config are included; steps are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 
 ## Problem statement
 
@@ -31,6 +36,7 @@ If a sender is offline, the payment has to be carried by untrusted intermediarie
 - Dashboard with summary metrics, payment flow, account balances, bridge delivery history, newest-first ledger pages of 20 with server-side status/account filters, and a read-only transaction detail dialog
 - Observed-topology panel (arrows = packet copies made in the latest gossip round) with a text equivalent
 - Advisory fraud-risk preview from a small model trained on synthetic data
+- Guided dashboard: a one-click "Run a demo payment" that walks the three steps, stage highlighting, on-screen result notifications and a clear read-only view for visitors
 - Hosting groundwork: operator authentication for mutating calls, `/health`, optional rate limit and request-size cap, optional periodic sandbox reset, Dockerfile and Railway config
 
 ## Architecture
@@ -173,7 +179,7 @@ A hosted copy is designed as a **protected single-operator demo**:
 - The ML risk model is trained on **synthetic data**; its output is **advisory only** and never decides a payment.
 - Topology links show **observed gossip copies**, not complete packet routes.
 
-Setup, variables and Railway steps: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md); security model: [docs/SECURITY.md](docs/SECURITY.md). Running locally on `127.0.0.1` needs no password.
+Setup, variables and the Render (free) and Railway steps: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md); security model: [docs/SECURITY.md](docs/SECURITY.md). Running locally on `127.0.0.1` needs no password.
 
 ## Known limitations
 

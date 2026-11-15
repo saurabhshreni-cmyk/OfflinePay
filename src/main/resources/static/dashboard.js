@@ -37,6 +37,31 @@ const OfflinePay = (() => {
             ['Connected nodes', data.activeNodes], ['Disconnected nodes', data.offlineNodes]
         ];
     }
+    // Colour cue for a summary metric: only non-zero counts that matter get a tone.
+    function metricTone(label, value) {
+        if (!(Number(value) > 0)) return '';
+        if (label === 'Settled transactions') return 'ok';
+        if (label === 'Rejected transactions' || label === 'Invalid attempts') return 'bad';
+        if (label === 'Awaiting valid delivery' || label === 'Duplicate attempts') return 'warn';
+        return '';
+    }
+    // One-line result of a bridge upload for the on-screen notification.
+    function flushOutcome(result) {
+        const results = Array.isArray(result?.results) ? result.results : [];
+        if (!result?.uploadsAttempted || !results.length) {
+            return { tone: 'info', message: 'Nothing to upload: no connected bridge with internet is holding a packet.' };
+        }
+        const count = name => results.filter(r => r.outcome === name).length;
+        const settled = count('SETTLED'), rejected = count('REJECTED');
+        const duplicates = count('DUPLICATE_DROPPED'), invalid = count('INVALID');
+        const parts = [];
+        if (settled) parts.push(`${settled} settled`);
+        if (rejected) parts.push(`${rejected} rejected`);
+        if (duplicates) parts.push(`${duplicates} duplicate${duplicates === 1 ? '' : 's'} dropped`);
+        if (invalid) parts.push(`${invalid} invalid`);
+        return { tone: rejected || invalid ? 'bad' : settled ? 'ok' : 'info',
+            message: `Bridge upload: ${parts.join(', ')}.` };
+    }
     function money(value) { return '₹' + Number(value).toFixed(2); }
     function createDeviceRenderer(doc, host, onToggle) {
         const cards = new Map();
@@ -191,7 +216,7 @@ const OfflinePay = (() => {
         }
         return { preview, invalidate };
     }
-    return { request, setOperator, clearOperator, hasOperator, summary, money, nodeUpdate, createRiskPreview, ledgerQuery,
+    return { request, setOperator, clearOperator, hasOperator, metricTone, flushOutcome, summary, money, nodeUpdate, createRiskPreview, ledgerQuery,
         ledgerPageView, ledgerFocusTarget, topologyModel, transactionDetailFields, createDeviceRenderer };
 })();
 if (typeof module !== 'undefined') module.exports = OfflinePay;
@@ -334,6 +359,24 @@ if (typeof document !== 'undefined') {
     function log(message) {
         $('log').textContent = (`[${new Date().toLocaleTimeString()}] ${message}\n` + $('log').textContent).slice(0, 12000);
     }
+    function toast(message, tone = 'info') {
+        const host = $('toasts');
+        const note = element('div', message, `toast toast-${tone}`);
+        host.append(note);
+        while (host.children.length > 4) host.firstElementChild.remove();
+        setTimeout(() => note.remove(), 6000);
+    }
+    // Highlights where the payment is in the flow: steps 1-3 in the panel, 1-4 in the guide strip.
+    function setStage(next, done = next - 1) {
+        document.querySelectorAll('.step[data-stage]').forEach(step =>
+            step.classList.toggle('next', Number(step.dataset.stage) === next));
+        document.querySelectorAll('#guide-steps li').forEach(item => {
+            const stage = Number(item.dataset.stage);
+            item.classList.toggle('done', stage <= done);
+            item.classList.toggle('active', stage === next);
+        });
+    }
+    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
     function status(message, error = false) {
         $('connection-status').textContent = message;
         $('connection-status').className = error ? 'error' : 'small';
@@ -453,6 +496,8 @@ if (typeof document !== 'undefined') {
                     ['/api/mesh/state', '/api/accounts', OfflinePay.ledgerQuery(requestedPage, selectedStatus, selectedAccount), '/api/dashboard'].map(path => OfflinePay.request(path)));
                 const cards = OfflinePay.summary(dashboard).map(([label, value]) => {
                     const card = element('div', undefined, 'card metric');
+                    const tone = OfflinePay.metricTone(label, value);
+                    if (tone) card.dataset.tone = tone;
                     card.append(element('span', label, 'small'), element('strong', value)); return card;
                 });
                 $('summary').replaceChildren(...cards);
@@ -491,8 +536,10 @@ if (typeof document !== 'undefined') {
     function updateOperatorUi() {
         $('operator-button').hidden = !authRequired;
         $('operator-state').hidden = !authRequired;
-        if (!authRequired) return;
+        if (!authRequired) { document.body.classList.remove('read-only'); $('readonly-banner').hidden = true; return; }
         const signedIn = OfflinePay.hasOperator();
+        document.body.classList.toggle('read-only', !signedIn);
+        $('readonly-banner').hidden = signedIn;
         $('operator-state').textContent = signedIn ? 'Operator signed in' : 'Read-only view';
         $('operator-button').textContent = signedIn ? 'Sign out' : 'Operator sign-in';
     }
@@ -506,6 +553,7 @@ if (typeof document !== 'undefined') {
         if (OfflinePay.hasOperator()) { OfflinePay.clearOperator(); updateOperatorUi(); status('Signed out of operator mode.'); }
         else openSignIn('');
     });
+    $('readonly-signin').addEventListener('click', () => openSignIn(''));
     $('operator-cancel').addEventListener('click', () => $('operator-dialog').close());
     $('operator-form').addEventListener('submit', async event => {
         event.preventDefault();
@@ -518,6 +566,7 @@ if (typeof document !== 'undefined') {
             $('operator-dialog').close();
             updateOperatorUi();
             status('Operator signed in. Simulation actions are enabled.');
+            toast('Signed in as operator. Simulation actions are enabled.', 'ok');
         } catch (error) {
             OfflinePay.clearOperator();
             updateOperatorUi();
@@ -544,6 +593,7 @@ if (typeof document !== 'undefined') {
             await refresh();
         } catch (error) {
             status(error.message, true); log(`Failed: ${error.message}`);
+            if (error.status !== 401) toast(error.message, 'bad');
             if (error.status === 401) {
                 OfflinePay.clearOperator(); updateOperatorUi();
                 openSignIn('Your operator sign-in was not accepted or has expired. Sign in again.');
@@ -554,30 +604,64 @@ if (typeof document !== 'undefined') {
             if (document.activeElement === document.body && initiator?.isConnected) initiator.focus({ preventScroll: true });
         }
     }
-    window.sendPacket = () => action(async () => {
+    async function sendStep() {
         const result = await OfflinePay.request('/api/demo/send', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ senderVpa: $('senderVpa').value, receiverVpa: $('receiverVpa').value,
                 amount: Number($('amount').value), pin: $('pin').value, ttl: 5, startDevice: 'phone-alice' })
         });
         log(`Signed packet ${result.packetId.slice(0, 8)} injected at ${result.injectedAt}. Awaiting delivery.`);
-    });
-    window.gossip = () => action(async () => {
+        setStage(2);
+        return result;
+    }
+    async function gossipStep() {
         const result = await OfflinePay.request('/api/mesh/gossip', { method: 'POST' });
         log(`Relay round: ${result.transfers} transfers.`);
-    });
-    window.flushBridges = () => action(async () => {
+        setStage(3);
+        return result;
+    }
+    async function flushStep() {
         const result = await OfflinePay.request('/api/mesh/flush', { method: 'POST' });
         log(`${result.uploadsAttempted} bridge upload attempts.`);
         result.results.forEach(r => log(`${r.packetId}: ${r.outcome}${r.reason ? ' (' + r.reason + ')' : ''}`));
+        const outcome = OfflinePay.flushOutcome(result);
+        toast(outcome.message, outcome.tone);
+        setStage(outcome.tone === 'ok' ? 5 : 1, outcome.tone === 'ok' ? 4 : 0);
+        return outcome;
+    }
+    window.sendPacket = () => action(async () => {
+        await sendStep();
+        toast('Packet signed, encrypted and injected at phone-alice. Next: run a gossip round.');
     });
+    window.gossip = () => action(gossipStep);
+    window.flushBridges = () => action(flushStep);
     window.resetMesh = () => action(async () => {
         const result = await OfflinePay.request('/api/mesh/reset', { method: 'POST' }); log(result.status);
+        setStage(1);
+        toast('Queued mesh packets cleared. Balances and the ledger are unchanged.');
+    });
+    // Guided run: the same three operator actions in order, with the flow highlighted as it goes.
+    window.runDemo = () => action(async () => {
+        const say = message => { $('demo-status').textContent = message; };
+        try {
+            setStage(1);
+            say('Step 1 of 3: signing and encrypting the payment…');
+            await sendStep(); await refresh(); await pause(700);
+            say('Step 2 of 3: phones relay the packet…');
+            await gossipStep(); await refresh(); await pause(700);
+            say('Step 3 of 3: the bridge phone uploads for settlement…');
+            const outcome = await flushStep();
+            say(outcome.message);
+        } catch (error) {
+            say('The demo run stopped. See the message above.');
+            throw error;
+        }
     });
     window.refreshDashboard = () => refresh();
     OfflinePay.request('/api/auth/status').then(result => { authRequired = result.authRequired === true; updateOperatorUi(); })
         .catch(() => { updateOperatorUi(); });
     updateOperatorUi();
+    setStage(1);
     refresh();
     setInterval(() => { if (!acting && !ledgerNavigating && !filterPending && !$('tx-detail').open && !$('operator-dialog').open) refresh(); }, 3000);
 }

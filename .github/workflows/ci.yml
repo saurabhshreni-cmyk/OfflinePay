@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Backend tests and package
+        run: sh ./mvnw -B -ntp package
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Dashboard tests
+        run: node --test tests/dashboard.test.cjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: ML tests
+        run: |
+          python -m pip install -r ml/requirements.txt
+          python -m unittest discover -s ml -p 'test_*.py' -v

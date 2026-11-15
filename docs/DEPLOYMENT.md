@@ -2,7 +2,9 @@
 
 OfflinePay is an educational simulator. A hosted copy is a **shared sandbox of fake money, operated by one trusted operator**.
 It never connects to UPI, banks or any financial system. The Docker image, local container run and the authentication model
-below were tested on a development machine; **nothing has been deployed to or tested on Railway**.
+below were tested on a development machine; **nothing has been deployed to or tested on Render or Railway**.
+
+Two hosts are prepared: **Render** (free, sleeps when idle) and **Railway** (paid usage, stays awake).
 
 ## Access model
 
@@ -64,6 +66,41 @@ Generate a strong credential locally and paste it into the host's variable form 
 - Run **one replica only**. Settlement serialization, the replay cache, the login throttle and the mesh are process-local.
 - Keep Railway's optional "App Sleeping" setting off: a sleeping service restarts cold, which resets the simulator exactly like a restart.
 - Restart behaviour: the container restarts on failure (up to 3 times per `railway.json`); each restart resets the simulator and signs the operator out (credentials are never retained).
+
+## Render setup (free plan; prepared, not deployed)
+
+The repository includes `render.yaml`, a Render Blueprint for one free Docker web service. Nothing has been deployed to or tested on Render.
+
+What the free plan means for this simulator (from Render's documentation):
+
+- A free web service **stops after 15 minutes without traffic** and takes about a minute (sometimes longer) to wake on the next request. Waking is a fresh start, so **the ledger, balances and mesh reset** and the operator is signed out.
+- The free instance is small (0.1 CPU, 512 MB). The first start of a Spring Boot application on it may be slow; this was not measured.
+
+What `render.yaml` sets:
+
+| Setting | Value |
+| --- | --- |
+| Service | `type: web`, `runtime: docker`, `plan: free`, `dockerfilePath: ./Dockerfile` |
+| Health check | `healthCheckPath: /health` |
+| Deploys | `autoDeployTrigger: commit` (redeploys on each push to the linked branch) |
+| `OPERATOR_PASSWORD` | `generateValue: true`: Render creates a random 256-bit value on first deploy, so no secret is ever in the repository |
+| `CLIENT_IP_HEADER` | `CF-Connecting-IP`. Render traffic passes through Cloudflare, which overwrites this header with the visitor's address; a Render article recommends it over the forgeable left side of `X-Forwarded-For`. |
+
+`PORT` is supplied by Render and the image already binds `0.0.0.0`. `OPERATOR_REQUIRE_HTTPS` is deliberately **not** set: no Render documentation was found confirming that `X-Forwarded-Proto: https` reaches the service, and setting it wrongly would block sign-in. Credentials marked `X-Forwarded-Proto: http` are refused regardless.
+
+Steps for the owner:
+
+1. Sign in at render.com with GitHub (no card is needed for the free plan at the time of writing; check Render's current terms).
+2. **New → Blueprint**, pick `saurabhshreni-cmyk/OfflinePay`, branch `main`, and apply. Render reads `render.yaml`.
+3. Wait for the first build and deploy to finish, then open `https://<name>.onrender.com/health` and confirm `UP`.
+4. Open the service → **Environment**, reveal `OPERATOR_PASSWORD` and copy it. Do not paste it anywhere public.
+5. Open the site: it shows "Read-only view". Click **Operator sign-in**, paste the password, then **Run a demo payment**.
+6. Optional check after it works: sign in with a wrong password five times, then confirm from another network (for example a phone on mobile data) that sign-in still works. If the other network is locked too, the header carries a shared address; remove `CLIENT_IP_HEADER` and see "Recovery if operator access is locked".
+7. Optional: once sign-in works over HTTPS, add `OPERATOR_REQUIRE_HTTPS=true`. If sign-in then fails with "HTTPS required", remove it again.
+
+Unverified until you deploy: build time and memory fit on the free instance, that `CF-Connecting-IP` reaches the app, and wake-up time.
+
+Sources: [Render Blueprint specification](https://render.com/docs/blueprint-spec), [Render FAQ](https://render.com/docs/faq) (free instance spin-down), and Render's [PocketBase hosting article](https://render.com/articles/host-pocketbase-on-render) (client address header).
 
 ## Railway setup (prepared, not deployed)
 

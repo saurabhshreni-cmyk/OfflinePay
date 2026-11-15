@@ -1,0 +1,17 @@
+# Render Blueprint for a free, operator-protected demo of the OfflinePay educational simulator.
+# Free instances sleep after 15 idle minutes; waking restarts the app and resets the in-memory simulator.
+services:
+  - type: web
+    name: offlinepay
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      # Random 256-bit value created by Render on first deploy; read it in the service's Environment tab.
+      - key: OPERATOR_PASSWORD
+        generateValue: true
+      # Render's edge (Cloudflare) overwrites this header with the visitor's address.
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP

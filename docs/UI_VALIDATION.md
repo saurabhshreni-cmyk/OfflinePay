@@ -1,5 +1,11 @@
 # Dashboard UI validation
 
+## Guided dashboard checks (2026-11-15)
+
+Changes: a "How it works" strip with a one-click guided demo payment, stage highlighting in the strip and the three-step panel, on-screen notifications for sign-in, uploads and failures, toned summary counts, a read-only banner with its own sign-in button for visitors, and an animated flow on topology arrows (disabled under reduced motion).
+
+Packaged JAR in hosted mode with a temporary password, Chrome 157 and Edge 157 (Playwright, headless): read-only banner; guided demo and a manual action both open sign-in without mutating while anonymous; wrong then correct password; guided demo settles one payment, marks four stages done and shows a "1 settled" notification; manual inject, gossip and upload highlight the next step; a repeat upload reports duplicates; ledger detail; node disconnect and reconnect; an unaffordable payment shows a rejection notification; sign-out; no credential in the page, URL, cookies or storage; no horizontal overflow at 1280, 820, 390 and 320 px. Genuine 200% browser zoom at 1280 and 390 px windows: no horizontal overflow. Not checked: screen-reader announcements of the new notifications, and contrast was not re-measured for the new elements.
+
 ## Operator sign-in check (2026-11-01)
 
 Hosted mode (packaged JAR on loopback with a temporary password) in the built-in browser: the dashboard loads with a "Read-only view" label; clicking an action opens the sign-in dialog; a wrong password shows "Incorrect operator credentials." and clears the field; the correct password closes the dialog, shows "Operator signed in", and a relay round succeeds; no credential appears in the page source, URL, cookies, localStorage or sessionStorage. At a 375 px viewport the dialog fits (18-357 px) with no horizontal page scroll. Local open mode (no password): Chrome 156 and Edge 156 harness PASS (paged ledger, filters, detail, preview, topology, reset, duplicate, mobile). Not rechecked in this pass: 200% zoom and screen-reader behaviour of the new dialog.

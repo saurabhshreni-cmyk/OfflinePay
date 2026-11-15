@@ -52,11 +52,6 @@ simulator and virtual-device concept, the settlement service structure, the orig
 
 This split is a good-faith summary based on the repository history, not a line-by-line audit.
 
-## Development tooling
-
-Parts of OfflinePay were developed with AI coding assistants (OpenAI Codex and Claude Code) under the owner's direction
-and review. The owner is responsible for the published result.
-
 ## Third-party components
 
 Permission for the original repository does not automatically cover third-party components.
