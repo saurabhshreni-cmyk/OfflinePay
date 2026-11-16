@@ -532,6 +532,21 @@ if (typeof document !== 'undefined') {
         })();
         return refreshing;
     }
+    // Theme: system setting by default; the toggle stores an explicit choice for this browser.
+    const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const isDark = () => (document.documentElement.dataset.theme || (darkQuery.matches ? 'dark' : 'light')) === 'dark';
+    function updateThemeToggle() {
+        $('theme-toggle').textContent = isDark() ? 'Light mode' : 'Dark mode';
+        $('theme-toggle').setAttribute('aria-pressed', String(isDark()));
+    }
+    $('theme-toggle').addEventListener('click', () => {
+        const next = isDark() ? 'light' : 'dark';
+        document.documentElement.dataset.theme = next;
+        try { localStorage.setItem('offlinepay-theme', next); } catch (error) { /* choice lasts for this page only */ }
+        updateThemeToggle();
+    });
+    darkQuery.addEventListener('change', updateThemeToggle);
+    updateThemeToggle();
     let authRequired = false;
     function updateOperatorUi() {
         $('operator-button').hidden = !authRequired;

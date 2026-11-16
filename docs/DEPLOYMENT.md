@@ -2,7 +2,7 @@
 
 OfflinePay is an educational simulator. A hosted copy is a **shared sandbox of fake money, operated by one trusted operator**.
 It never connects to UPI, banks or any financial system. The Docker image, local container run and the authentication model
-below were tested on a development machine; **nothing has been deployed to or tested on Render or Railway**.
+below were tested on a development machine. **The simulator is deployed on Render's free plan at https://offlinepay-a3pc.onrender.com** (see "Render setup"). Nothing has been deployed to or tested on Railway.
 
 Two hosts are prepared: **Render** (free, sleeps when idle) and **Railway** (paid usage, stays awake).
 
@@ -67,9 +67,11 @@ Generate a strong credential locally and paste it into the host's variable form 
 - Keep Railway's optional "App Sleeping" setting off: a sleeping service restarts cold, which resets the simulator exactly like a restart.
 - Restart behaviour: the container restarts on failure (up to 3 times per `railway.json`); each restart resets the simulator and signs the operator out (credentials are never retained).
 
-## Render setup (free plan; prepared, not deployed)
+## Render setup (free plan; deployed)
 
-The repository includes `render.yaml`, a Render Blueprint for one free Docker web service. Nothing has been deployed to or tested on Render.
+The repository includes `render.yaml`, a Render Blueprint for one free Docker web service. It was applied on 2026-11-16 and the service is live at https://offlinepay-a3pc.onrender.com.
+
+Observed on the live service (2026-11-16): the Blueprint sync created the web service from `render.yaml`; the image built and started on the free instance; `GET /health` returns `UP` with the database up and the risk model available; `/api/auth/status` reports that operator authentication is required; an anonymous `POST /api/mesh/gossip` returns 401; plain HTTP is redirected to HTTPS (301); the security headers are present; and the owner signed in as operator and ran a demo payment that settled. Not yet checked on the live service: whether `CF-Connecting-IP` gives each visitor a separate lockout and rate-limit bucket (step 6 below), wake-up time after sleeping, and behaviour under memory pressure.
 
 What the free plan means for this simulator (from Render's documentation):
 
@@ -98,7 +100,7 @@ Steps for the owner:
 6. Optional check after it works: sign in with a wrong password five times, then confirm from another network (for example a phone on mobile data) that sign-in still works. If the other network is locked too, the header carries a shared address; remove `CLIENT_IP_HEADER` and see "Recovery if operator access is locked".
 7. Optional: once sign-in works over HTTPS, add `OPERATOR_REQUIRE_HTTPS=true`. If sign-in then fails with "HTTPS required", remove it again.
 
-Unverified until you deploy: build time and memory fit on the free instance, that `CF-Connecting-IP` reaches the app, and wake-up time.
+Still unverified: that `CF-Connecting-IP` reaches the app with each visitor's own address, and wake-up time.
 
 Sources: [Render Blueprint specification](https://render.com/docs/blueprint-spec), [Render FAQ](https://render.com/docs/faq) (free instance spin-down), and Render's [PocketBase hosting article](https://render.com/articles/host-pocketbase-on-render) (client address header).
 

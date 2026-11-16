@@ -5,6 +5,8 @@
 ![Spring Boot 3.3](https://img.shields.io/badge/Spring%20Boot-3.3-0b5d56)
 ![Educational simulator](https://img.shields.io/badge/scope-educational%20simulator-6b4f00)
 
+**Live demo: [offlinepay-a3pc.onrender.com](https://offlinepay-a3pc.onrender.com)** (read-only for visitors; a free instance, so the first load after an idle period can take about a minute)
+
 > **OfflinePay is an educational network and payment simulator. It does not connect to UPI, banks, real payment rails, or financial institutions. It cannot transfer real money and must not be used for actual financial transactions.**
 
 ![OfflinePay dashboard](docs/images/dashboard-overview.png)
@@ -13,7 +15,7 @@ OfflinePay simulates how a payment instruction could travel from a sender with n
 
 - **Repository:** [github.com/saurabhshreni-cmyk/OfflinePay](https://github.com/saurabhshreni-cmyk/OfflinePay)
 - **Demo video:** [OfflinePay_Demo.mp4](https://github.com/saurabhshreni-cmyk/OfflinePay/releases/download/demo-video/OfflinePay_Demo.mp4) (3:22, 1280×720, captions, no audio; also on the [release page](https://github.com/saurabhshreni-cmyk/OfflinePay/releases/tag/demo-video)). Regenerate it with `scripts/record-demo.cjs` (see [docs/DEMO.md](docs/DEMO.md)).
-- **Hosted application:** _not deployed yet._ A free Render blueprint (`render.yaml`) and a Railway config are included; steps are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+- **Hosted application:** [https://offlinepay-a3pc.onrender.com](https://offlinepay-a3pc.onrender.com) on Render's free plan. Anyone can view it; simulation actions need the operator password. It sleeps when idle and resets to the seeded state on wake. Setup notes: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 
 ## Problem statement
 
@@ -36,7 +38,7 @@ If a sender is offline, the payment has to be carried by untrusted intermediarie
 - Dashboard with summary metrics, payment flow, account balances, bridge delivery history, newest-first ledger pages of 20 with server-side status/account filters, and a read-only transaction detail dialog
 - Observed-topology panel (arrows = packet copies made in the latest gossip round) with a text equivalent
 - Advisory fraud-risk preview from a small model trained on synthetic data
-- Guided dashboard: a one-click "Run a demo payment" that walks the three steps, stage highlighting, on-screen result notifications and a clear read-only view for visitors
+- Guided dashboard: a one-click "Run a demo payment" that walks the three steps, stage highlighting, on-screen result notifications, a clear read-only view for visitors, and light and dark themes (follows the system, with a toggle)
 - Hosting groundwork: operator authentication for mutating calls, `/health`, optional rate limit and request-size cap, optional periodic sandbox reset, Dockerfile and Railway config
 
 ## Architecture
@@ -104,6 +106,10 @@ Summary metrics · three-step payment flow · account balances · mesh device co
 | --- | --- |
 | ![Ledger](docs/images/ledger-and-detail.png) | ![Topology](docs/images/topology.png) |
 
+Dark theme:
+
+![OfflinePay dashboard, dark theme](docs/images/dashboard-dark.png)
+
 Mobile layout: [docs/images/mobile.png](docs/images/mobile.png)
 
 ## ML component and its limitations
@@ -167,7 +173,9 @@ OfflinePay builds upon the educational demo [perryvegehan/UPI_Without_Internet](
 
 The material authored for OfflinePay is licensed under the **MIT License**, copyright © 2026 Saurabh Dwadash Shreni. **The 22 source files inherited from the original project are not relicensed**; the original has no formal license and says only "Demo code, no license. Use it however you want for learning." So this repository is **not** wholly MIT. The exact scope is in [LICENSE](LICENSE).
 
-## Hosted demonstration (operator-protected, not yet deployed)
+## Hosted demonstration (operator-protected)
+
+Live at **https://offlinepay-a3pc.onrender.com** (Render free plan).
 
 OfflinePay is an **educational simulator**. It does not process real payments and never connects to UPI, banks or any financial system; every account, key and rupee is simulated.
 
@@ -190,7 +198,7 @@ Setup, variables and the Render (free) and Railway steps: [docs/DEPLOYMENT.md](d
 - No complete packet routes; the topology shows observed gossip copies only
 - Windows Narrator announcements remain **unverified** (no screen-reader session was observed)
 - Settlement is serialized within one process; multi-instance deployment would need database-level locking
-- Hosted deployment has not been run on any platform; a hosted copy is one shared sandbox with no per-visitor isolation and a single shared operator password
+- The hosted copy is one shared sandbox with no per-visitor isolation and a single shared operator password; on the free plan it sleeps when idle and every wake resets the simulator
 
 ## Future scope
 

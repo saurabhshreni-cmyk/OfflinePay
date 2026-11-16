@@ -5,15 +5,44 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>OfflinePay — Network Simulator</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Crect width='34' height='34' rx='7' fill='%231c2226'/%3E%3Cpath d='M9 24 17 10 25 22' fill='none' stroke='%23f1eee6' stroke-width='2'/%3E%3Ccircle cx='25' cy='22' r='3.5' fill='%239fe0c9'/%3E%3C/svg%3E">
+    <meta name="color-scheme" content="light dark">
+    <script>
+        // Apply a saved theme choice before first paint; without one the system setting is used.
+        try { var saved = localStorage.getItem('offlinepay-theme');
+              if (saved === 'dark' || saved === 'light') document.documentElement.dataset.theme = saved; } catch (e) { /* storage unavailable */ }
+    </script>
     <style>
         :root {
             --paper: #f1eee6; --surface: #fbfaf6; --sunken: #ebe7dc; --line: #d6d0c1; --line-strong: #b9b2a0;
             --ink: #1c2226; --muted: #566069; --header: #1c2226; --header-ink: #f1eee6;
             --accent: #0b5d56; --slate: #2f4b6e; --alert: #9c2f2a;
             --ok: #1c6b3a; --ok-bg: #dfeee3; --bad: #9c2f2a; --bad-bg: #f5dfdc; --warn: #6b4f00; --warn-bg: #f4e9c3;
-            --tint: #e4e0d3; --focus: #0b5d56;
+            --tint: #e4e0d3; --focus: #0b5d56; --field: #ffffff; --row-hover: #f7f5ee;
+            --notice-ink: #4a3700; --notice-line: #dcc98a; --ring: #cfe6e0; --ok-line: #a9cdb4; --track: #d9d4c4;
+            color-scheme: light;
             --sans: ui-sans-serif, "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
             --mono: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+        }
+        /* Dark theme: follows the system unless the visitor picks one with the masthead toggle. */
+        :root[data-theme="dark"] {
+            --paper: #121619; --surface: #1b2125; --sunken: #232a2f; --line: #343d44; --line-strong: #56626c;
+            --ink: #ebe8df; --muted: #a9b2ba; --header: #0b0e10; --header-ink: #f1eee6;
+            --accent: #4fb3a5; --slate: #9dbbe0; --alert: #f0958d;
+            --ok: #84d6a0; --ok-bg: #1d3a29; --bad: #f4a09a; --bad-bg: #4a2421; --warn: #e8ca72; --warn-bg: #3a3113;
+            --tint: #2c353b; --focus: #7fd6c8; --field: #12171a; --row-hover: #242c31;
+            --notice-ink: #f3e6b4; --notice-line: #5c4e1e; --ring: #1f4a44; --ok-line: #2f5c40; --track: #3a444b;
+            color-scheme: dark;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root:not([data-theme="light"]) {
+            --paper: #121619; --surface: #1b2125; --sunken: #232a2f; --line: #343d44; --line-strong: #56626c;
+            --ink: #ebe8df; --muted: #a9b2ba; --header: #0b0e10; --header-ink: #f1eee6;
+            --accent: #4fb3a5; --slate: #9dbbe0; --alert: #f0958d;
+            --ok: #84d6a0; --ok-bg: #1d3a29; --bad: #f4a09a; --bad-bg: #4a2421; --warn: #e8ca72; --warn-bg: #3a3113;
+            --tint: #2c353b; --focus: #7fd6c8; --field: #12171a; --row-hover: #242c31;
+            --notice-ink: #f3e6b4; --notice-line: #5c4e1e; --ring: #1f4a44; --ok-line: #2f5c40; --track: #3a444b;
+            color-scheme: dark;
+            }
         }
         * { box-sizing: border-box; }
         html { -webkit-text-size-adjust: 100%; }
@@ -37,7 +66,7 @@
                                      background: #6fbf8b; flex: none; }
         #connection-status.error { color: #f0b3ad; }
         #connection-status.error::before { background: #e0867e; }
-        .notice { background: var(--warn-bg); color: #4a3700; border-bottom: 1px solid #dcc98a; }
+        .notice { background: var(--warn-bg); color: var(--notice-ink); border-bottom: 1px solid var(--notice-line); }
         .notice p { max-width: 1240px; margin: 0 auto; padding: 8px 24px; font-size: 13.5px; }
 
         /* ---- layout ---- */
@@ -74,13 +103,13 @@
         #guide h2 { font-size: 20px; line-height: 1.25; font-weight: 650; margin-top: 2px; }
         #guide-steps { list-style: none; margin: 0; padding: 0; display: grid;
                        grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-        #guide-steps li { border: 1px solid var(--line); border-radius: 5px; padding: 9px 10px; background: #ffffff;
+        #guide-steps li { border: 1px solid var(--line); border-radius: 5px; padding: 9px 10px; background: var(--field);
                           min-width: 0; display: grid; gap: 1px; }
         #guide-steps b { font: 600 12px var(--mono); color: var(--muted); }
         #guide-steps span { font-weight: 650; font-size: 13.5px; }
         #guide-steps small { font-size: 12px; color: var(--muted); }
         #guide-steps li.active { border-color: var(--accent); box-shadow: inset 0 -3px 0 var(--accent); }
-        #guide-steps li.done { background: var(--ok-bg); border-color: #a9cdb4; }
+        #guide-steps li.done { background: var(--ok-bg); border-color: var(--ok-line); }
         #guide-steps li.done b { color: var(--ok); }
         .guide-action { display: grid; gap: 6px; justify-items: start; max-width: 230px; }
         #demo-run { min-height: 44px; padding: 0 20px; font-size: 15px; }
@@ -123,7 +152,7 @@
         :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
         .masthead :focus-visible { outline-color: #9fe0c9; }
         label { font-size: 12.5px; font-weight: 600; color: var(--muted); display: block; margin-bottom: 4px; }
-        input, select { width: 100%; min-height: 40px; background: #ffffff; color: var(--ink);
+        input, select { width: 100%; min-height: 40px; background: var(--field); color: var(--ink);
                         border: 1px solid var(--line-strong); border-radius: 5px; padding: 0 10px; font: 15px var(--sans); }
         input[type=number], input[type=password] { font-family: var(--mono); }
         .field { min-width: 0; }
@@ -137,7 +166,7 @@
         .step:last-child { padding-bottom: 0; }
         .step-no { width: 28px; height: 28px; border-radius: 50%; background: var(--header); color: var(--header-ink);
                    font: 600 13px/28px var(--mono); text-align: center; }
-        .step.next .step-no { background: var(--accent); box-shadow: 0 0 0 4px #cfe6e0; }
+        .step.next .step-no { background: var(--accent); box-shadow: 0 0 0 4px var(--ring); }
         .step h3 { font-size: 15px; font-weight: 650; }
         .step-desc { margin: 2px 0 10px; }
         .compose { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -147,11 +176,11 @@
                       padding: 12px 14px; }
         #risk-panel h3 { font-size: 13.5px; font-weight: 650; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
         .tag { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; font-weight: 700; padding: 2px 7px;
-               border-radius: 3px; background: var(--warn-bg); color: #4a3700; border: 1px solid #dcc98a; }
+               border-radius: 3px; background: var(--warn-bg); color: var(--notice-ink); border: 1px solid var(--notice-line); }
         #risk-result { margin-top: 8px; font-size: 14px; display: grid; gap: 6px; }
         #risk-result strong { font: 600 18px var(--mono); }
         #risk-result[data-state="error"], #risk-result[data-state="validation"] { color: var(--bad); }
-        .meter { position: relative; height: 10px; background: #d9d4c4; border-radius: 5px; overflow: hidden; }
+        .meter { position: relative; height: 10px; background: var(--track); border-radius: 5px; overflow: hidden; }
         .meter > i { position: absolute; inset: 0 auto 0 0; background: var(--slate); }
         .meter > b { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: var(--ink); }
         .meter-scale { display: flex; justify-content: space-between; font: 11px var(--mono); color: var(--muted); }
@@ -159,7 +188,7 @@
         /* ---- devices ---- */
         #devices { display: grid; gap: 10px; }
         .device { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 5px;
-                  padding: 10px 12px; background: #ffffff; display: flex; flex-wrap: wrap; gap: 6px 8px;
+                  padding: 10px 12px; background: var(--field); display: flex; flex-wrap: wrap; gap: 6px 8px;
                   align-items: center; min-width: 0; }
         .device > strong, .device > p, .device > div { flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; }
         #devices > * { min-width: 0; }
@@ -173,11 +202,11 @@
         /* ---- topology ---- */
         #topology { display: grid; gap: 12px; }
         #topology > p { font-size: 13.5px; }
-        #topology-graph { width: 100%; height: auto; max-height: 360px; background: #ffffff;
+        #topology-graph { width: 100%; height: auto; max-height: 360px; background: var(--field);
                           border: 1px solid var(--line); border-radius: 5px; }
         #topology-graph .topo-link { stroke: var(--slate); stroke-linecap: round; opacity: .8; fill: none; }
         #topology-graph .topo-head { fill: var(--slate); }
-        #topology-graph .topo-node { fill: #ffffff; stroke: var(--accent); stroke-width: 2.5; }
+        #topology-graph .topo-node { fill: var(--field); stroke: var(--accent); stroke-width: 2.5; }
         #topology-graph .topo-node.down { stroke: var(--line-strong); fill: var(--sunken); stroke-dasharray: 4 3; }
         #topology-graph .topo-bridge { fill: none; stroke: var(--accent); stroke-width: 1.5; }
         #topology-graph text { fill: var(--ink); font: 12px var(--mono); }
@@ -188,14 +217,14 @@
 
         /* ---- tables ---- */
         .table-scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 5px;
-                        background: #ffffff; }
+                        background: var(--field); }
         table { width: 100%; border-collapse: collapse; font-size: 14px; }
         th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
         tbody tr:last-child td { border-bottom: 0; }
         th { background: var(--sunken); color: var(--muted); font-weight: 650; font-size: 11.5px;
              letter-spacing: .07em; text-transform: uppercase; position: sticky; top: 0; }
         td.num, th.num { text-align: right; }
-        tbody tr:hover td { background: #f7f5ee; }
+        tbody tr:hover td { background: var(--row-hover); }
         .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700;
                   letter-spacing: .04em; padding: 2px 8px; border-radius: 3px; }
         .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -212,7 +241,7 @@
 
         /* ---- history and log ---- */
         #attempts { display: grid; max-height: 260px; overflow: auto; border: 1px solid var(--line);
-                    border-radius: 5px; background: #ffffff; }
+                    border-radius: 5px; background: var(--field); }
         #attempts > div { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 8px 12px;
                           border-bottom: 1px solid var(--line); font: 12.5px var(--mono); }
         #attempts > div:last-child { border-bottom: 0; }
@@ -226,7 +255,7 @@
         #tx-detail::backdrop, #operator-dialog::backdrop { background: rgba(28, 34, 38, .55); }
         #operator-form { padding: 14px 18px 4px; }
         #operator-form p { margin: 0 0 10px; }
-        #operator-error { color: #8a2a24; min-height: 1.3em; font-size: 13px; }
+        #operator-error { color: var(--bad); min-height: 1.3em; font-size: 13px; }
         #operator-state { font-size: 13px; color: #c3beb0; }
         .dialog-foot.split { gap: 10px; }
         .dialog-head { padding: 14px 18px; border-bottom: 1px solid var(--line); }
@@ -236,6 +265,18 @@
         #tx-detail dt { color: var(--muted); font-size: 13px; }
         #tx-detail dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: 13.5px; }
         .dialog-foot { padding: 0 18px 16px; display: flex; justify-content: flex-end; }
+
+        /* Elements whose light-theme pairing does not carry over to dark surfaces. */
+        :root[data-theme="dark"] .step-no { background: var(--line-strong); }
+        :root[data-theme="dark"] .step.next .step-no { background: var(--accent); color: #0b0e10; }
+        :root[data-theme="dark"] .toast, :root[data-theme="dark"] #log { border: 1px solid var(--line-strong); }
+        :root[data-theme="dark"] .toast { border-left-width: 4px; }
+        @media (prefers-color-scheme: dark) {
+            :root:not([data-theme="light"]) .step-no { background: var(--line-strong); }
+            :root:not([data-theme="light"]) .step.next .step-no { background: var(--accent); color: #0b0e10; }
+            :root:not([data-theme="light"]) #log { border: 1px solid var(--line-strong); }
+            :root:not([data-theme="light"]) .toast { border: 1px solid var(--line-strong); border-left-width: 4px; }
+        }
 
         footer { max-width: 1240px; margin: 0 auto; padding: 0 24px 32px; }
 
@@ -291,6 +332,7 @@
             <p id="connection-status" role="status" aria-live="polite">Loading backend state…</p>
             <p id="operator-state" role="status" hidden>Read-only view</p>
             <button id="operator-button" class="quiet" type="button" hidden>Operator sign-in</button>
+            <button id="theme-toggle" class="quiet" type="button" aria-pressed="false">Dark mode</button>
             <button class="quiet" type="button" onclick="refreshDashboard()">Refresh state</button>
         </div>
     </div>

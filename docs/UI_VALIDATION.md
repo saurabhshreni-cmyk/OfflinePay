@@ -1,5 +1,9 @@
 # Dashboard UI validation
 
+## Dark theme checks (2026-11-16)
+
+The dashboard follows the system colour scheme and has a masthead toggle whose choice is stored in the browser. Packaged JAR in hosted mode, Chrome 157 and Edge 157 (Playwright, headless), with the system preference emulated as dark and as light: the correct theme loads; the toggle flips it and the choice survives a reload; no horizontal overflow at 1280 px or (dark) 390 px. An automated audit of every visible text element against its nearest opaque background, taken after a guided demo, a risk preview and a rejected payment, found a lowest contrast of 6.61:1 in dark and 5.19:1 in light, including the transaction detail dialog. The audit skips SVG topology labels and disabled or dimmed controls, and focus rings were not measured. The full hosted-mode flow and the 200% zoom checks from the previous section were re-run and passed. Screen-reader behaviour was not observed.
+
 ## Guided dashboard checks (2026-11-15)
 
 Changes: a "How it works" strip with a one-click guided demo payment, stage highlighting in the strip and the three-step panel, on-screen notifications for sign-in, uploads and failures, toned summary counts, a read-only banner with its own sign-in button for visitors, and an animated flow on topology arrows (disabled under reduced motion).
