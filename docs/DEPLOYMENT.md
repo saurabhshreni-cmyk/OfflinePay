@@ -71,7 +71,7 @@ Generate a strong credential locally and paste it into the host's variable form 
 
 The repository includes `render.yaml`, a Render Blueprint for one free Docker web service. It was applied on 2026-11-16 and the service is live at https://offlinepay-a3pc.onrender.com.
 
-Observed on the live service (2026-11-16): the Blueprint sync created the web service from `render.yaml`; the image built and started on the free instance; `GET /health` returns `UP` with the database up and the risk model available; `/api/auth/status` reports that operator authentication is required; an anonymous `POST /api/mesh/gossip` returns 401; plain HTTP is redirected to HTTPS (301); the security headers are present; and the owner signed in as operator and ran a demo payment that settled. Not yet checked on the live service: whether `CF-Connecting-IP` gives each visitor a separate lockout and rate-limit bucket (step 6 below), wake-up time after sleeping, and behaviour under memory pressure.
+Observed on the live service (2026-11-16): the Blueprint sync created the web service from `render.yaml`; the image built and started on the free instance; `GET /health` returns `UP` with the database up and the risk model available; `/api/auth/status` reports that operator authentication is required; an anonymous `POST /api/mesh/gossip` returns 401; plain HTTP is redirected to HTTPS (301); the security headers are present; and the owner signed in as operator and ran a demo payment that settled. A lockout check from one network on the same day: five requests with a deliberately wrong operator password each returned 401, the sixth and later ones returned 429 with `Retry-After: 900`, anonymous reads kept working during the lock, and requests carrying a forged `CF-Connecting-IP` header were refused by Cloudflare itself (403, error code 1000) before reaching the application. Not yet checked on the live service: whether a second visitor on another network stays unlocked, which needs two networks (step 6 below); wake-up time after sleeping; and behaviour under memory pressure.
 
 What the free plan means for this simulator (from Render's documentation):
 
@@ -100,7 +100,7 @@ Steps for the owner:
 6. Optional check after it works: sign in with a wrong password five times, then confirm from another network (for example a phone on mobile data) that sign-in still works. If the other network is locked too, the header carries a shared address; remove `CLIENT_IP_HEADER` and see "Recovery if operator access is locked".
 7. Optional: once sign-in works over HTTPS, add `OPERATOR_REQUIRE_HTTPS=true`. If sign-in then fails with "HTTPS required", remove it again.
 
-Still unverified: that `CF-Connecting-IP` reaches the app with each visitor's own address, and wake-up time.
+Still unverified: that the lock is per visitor rather than shared (step 6, or compare the address in the service log line "Operator sign-in locked for client address ..." with your own public address), and wake-up time.
 
 Sources: [Render Blueprint specification](https://render.com/docs/blueprint-spec), [Render FAQ](https://render.com/docs/faq) (free instance spin-down), and Render's [PocketBase hosting article](https://render.com/articles/host-pocketbase-on-render) (client address header).
 
