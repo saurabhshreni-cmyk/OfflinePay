@@ -75,6 +75,8 @@ public class BridgeIngestionService {
     /**
      * Same settlement for a packet read from a queue, except that an unexpected error is thrown and
      * not turned into INVALID. The caller must then keep the message and deliver it again.
+     * An INVALID result is not written to the delivery history here: the caller does that once the
+     * message is safely in the dead-letter topic.
      */
     public IngestResult ingestQueued(MeshPacket packet, String bridgeNodeId, int hopCount) throws Exception {
         IngestResult result;
@@ -83,11 +85,15 @@ public class BridgeIngestionService {
         } catch (IllegalArgumentException e) {
             result = IngestResult.invalid("?", "invalid_packet");
         }
+        if ("stale_packet".equals(result.reason()) && transactions.existsByPacketHash(result.packetHash())) {
+            // An old copy of a packet that was settled in time is a duplicate, not a bad packet.
+            result = IngestResult.duplicate(result.packetHash());
+        }
         if ("DUPLICATE_DROPPED".equals(result.outcome()) && !transactions.existsByPacketHash(result.packetHash())) {
             // Someone holds the claim but has not settled. Dropping this copy could lose the payment.
             throw new IllegalStateException("Packet is claimed but not in the ledger yet");
         }
-        journal.record(packet, result, bridgeNodeId, hopCount);
+        if (!"INVALID".equals(result.outcome())) journal.record(packet, result, bridgeNodeId, hopCount);
         return result;
     }
 
@@ -156,7 +162,7 @@ public class BridgeIngestionService {
             synchronized (settlementLock) {
                 tx = settlement.settle(instruction, packetHash, bridgeNodeId, hopCount);
             }
-        } catch (RuntimeException failed) {
+        } catch (RuntimeException | Error failed) {
             // A constraint error is a duplicate only if this packet really is in the ledger.
             boolean alreadyInLedger = false;
             try {

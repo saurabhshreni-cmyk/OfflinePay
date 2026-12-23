@@ -7,7 +7,6 @@ import com.demo.upimesh.service.BridgeIngestionService.IngestResult;
 import com.demo.upimesh.service.PacketIntake;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.apache.kafka.common.errors.RecordTooLargeException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -27,6 +26,8 @@ import java.util.concurrent.TimeUnit;
 public class KafkaPacketIntake implements PacketIntake {
     private static final Logger log = LoggerFactory.getLogger(KafkaPacketIntake.class);
     private static final long CONFIRM_TIMEOUT_SECONDS = 5;
+    /** Far below Kafka's 1 MB limit, so a dead letter with its extra headers always fits too. */
+    private static final int MAX_MESSAGE_CHARS = 65_536;
 
     private final BridgeIngestionService bridge;
     private final HybridCryptoService crypto;
@@ -61,8 +62,10 @@ public class KafkaPacketIntake implements PacketIntake {
 
     private IngestResult store(String packetHash, QueuedPacket message) {
         try {
+            String value = json.writeValueAsString(message);
+            if (value.length() > MAX_MESSAGE_CHARS) return IngestResult.invalid(packetHash, "invalid_packet");
             // Same packet, same key, same partition: copies are settled one after another.
-            kafka.send(topic, packetHash, json.writeValueAsString(message))
+            kafka.send(topic, packetHash, value)
                     .get(CONFIRM_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             return IngestResult.queued(packetHash);
         } catch (InterruptedException interrupted) {
@@ -72,7 +75,6 @@ public class KafkaPacketIntake implements PacketIntake {
             return IngestResult.invalid(packetHash, "invalid_packet");
         } catch (Exception failed) {
             Throwable cause = NestedExceptionUtils.getMostSpecificCause(failed);
-            if (cause instanceof RecordTooLargeException) return IngestResult.invalid(packetHash, "invalid_packet");
             log.warn("Kafka did not confirm packet {}: {}", packetHash.substring(0, 12) + "...", cause.toString());
             return IngestResult.queueUnavailable(packetHash);
         }

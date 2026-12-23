@@ -1,6 +1,6 @@
 # Kafka and Redis design
 
-**Status:** the Kafka producer, topic, consumer, 202/503 answers and dashboard text are **built and tested** (tests 1 to 4 below, Kafka down in 9, and redelivery after an error). **Planned:** Redis, limited retries, the dead-letter topic and the status API. Until then a failed message is tried again every second without a limit, and bad packets are recorded as `INVALID` and skipped.
+**Status:** the Kafka producer, topic, consumer, 202/503 answers and dashboard text are **built and tested** (tests 1 to 6 below, and Kafka down in 9), and so are the retries and the dead-letter topic. **Planned:** Redis and the status API.
 
 ## Profiles
 
@@ -39,6 +39,12 @@ Today `process()` in `BridgeIngestionService` turns unexpected errors into `INVA
 | Unreadable message, bad decryption or signature, too old, future-dated, invalid instruction | Straight to the dead-letter topic, recorded once as `INVALID` |
 | Settled, rejected (no funds), duplicate | Normal results, not errors |
 
+A dead letter is the original message plus two headers, `offlinepay-reason` and `offlinepay-origin`, and no error text. The offset is committed only after Kafka confirms it. **There is no automatic replay:** nothing reads that topic. Uploading the same packet again settles it if the cause is gone. To look (PowerShell, read only):
+
+```powershell
+java -cp "$HOME\.m2\repository\org\apache\kafka\kafka-clients\3.7.1\kafka-clients-3.7.1.jar;$HOME\.m2\repository\org\slf4j\slf4j-api\2.0.16\slf4j-api-2.0.16.jar" scripts/ReadDeadLetters.java
+```
+
 A database constraint error counts as a duplicate only if the ledger has that hash. The direct path already works this way.
 
 ## Redis
@@ -60,7 +66,7 @@ The database unique index stays the final guard.
 
 ## Limits
 
-H2 and the keys are in memory. We claim recovery only after **stopping and starting the consumer**, not after an app restart. After a restart the keys are new, so old messages cannot be decrypted: they go **straight to the dead-letter topic** as `INVALID`, with no retry and no money moved. Run only one app: a second one has other keys and would mark the first one's packets `INVALID`. Age is checked when a packet is settled, so one that waits past 24 h is refused. One broker; dead letters are replayed by hand.
+H2 and the keys are in memory. We claim recovery only after **stopping and starting the consumer**, not after an app restart. After a restart the keys are new, so old messages cannot be decrypted: they go **straight to the dead-letter topic** as `INVALID`, with no retry and no money moved. Run only one app: a second one has other keys and would mark the first one's packets `INVALID`. Age is checked when a packet is settled, so one that waits past 24 h is refused. One broker.
 
 ## Docker
 

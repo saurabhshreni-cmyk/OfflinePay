@@ -231,7 +231,7 @@ if (typeof document !== 'undefined') {
         if (className) node.className = className;
         return node;
     };
-    const STATUS_LABELS = new Set(['SETTLED', 'REJECTED', 'INVALID', 'DUPLICATE_DROPPED']);
+    const STATUS_LABELS = new Set(['SETTLED', 'REJECTED', 'INVALID', 'DUPLICATE_DROPPED', 'FAILED']);
     let refreshing = null;
     let acting = false;
     let latestTransactions = null;
