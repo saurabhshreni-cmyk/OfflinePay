@@ -1,6 +1,6 @@
 # Kafka and Redis design
 
-**Status:** the Kafka producer, topic, consumer, 202/503 answers and dashboard text are **built and tested**, and so are the retries, the dead-letter topic, Redis and the status API. It has only been run on one Windows laptop.
+**Status:** the Kafka producer, topic, consumer, 202/503 answers and dashboard text are **built and tested**, and so are the retries, the dead-letter topic, Redis and the status API. The tests pass on Windows and on Linux (GitHub Actions). The `kafka` profile has been run by hand only on one Windows laptop, never on Render.
 
 ## Profiles
 

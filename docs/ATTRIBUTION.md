@@ -46,7 +46,12 @@ simulator and virtual-device concept, the settlement service structure, the orig
 - Redesigned dashboard: server-side ledger pagination and filtering, read-only transaction detail dialog,
   observed-topology panel
 - Synthetic-data risk model (`ml/`) with Java inference and an advisory preview endpoint
-- Health endpoint, request guards and optional sandbox reset for hosting; Docker and Railway configuration
+- Health endpoint, operator sign-in, request guards and optional sandbox reset for hosting; Docker, Render and Railway
+  configuration; GitHub Actions checks
+- Fix for database errors that were wrongly reported as duplicates, which could lose a payment
+- Optional local `kafka` profile: Kafka producer and consumer, retries, dead-letter topic, Redis claims, outcomes and
+  rate-limit counter, packet status endpoint, Docker Compose file and a dead-letter reader script
+- Tests of that profile against real Kafka and Redis servers
 - Additional backend, frontend, ML and integration tests; demo-preparation, smoke-test and recording scripts
 - Documentation and validation records in `docs/`
 
@@ -58,7 +63,7 @@ Permission for the original repository does not automatically cover third-party 
 
 | Component | Use | License (as understood) | Notes |
 | --- | --- | --- | --- |
-| Spring Boot 3.3.5 starters (web, Thymeleaf, data-jpa, validation, test) and Jackson | Java runtime dependencies, resolved by Maven | Apache-2.0 | Not copied into this repository; downloaded by Maven. Transitive notices not individually audited. |
+| Spring Boot 3.3.5 starters (web, Thymeleaf, data-jpa, security, validation, test) and Jackson | Java runtime dependencies, resolved by Maven | Apache-2.0 | Not copied into this repository; downloaded by Maven. Transitive notices not individually audited. |
 | H2 Database 2.2.x | In-memory database (runtime) | MPL-2.0 or EPL-1.0 | Not copied into this repository. Included inside a built executable JAR. |
 | Spring Kafka, Apache Kafka client, Spring Data Redis, Lettuce, Netty | Java runtime dependencies, used only with the `kafka` profile, resolved by Maven | Apache-2.0 (per package metadata) | Included inside a built executable JAR, also when the profile is off. Transitive notices not individually audited. |
 | Testcontainers 1.21.4 | Backend tests only | MIT | Not included in the JAR. |
