@@ -172,6 +172,8 @@ node --test tests/dashboard.test.cjs
 node tests/runtime-smoke.cjs http://127.0.0.1:8080
 ```
 
+The Kafka and Redis tests start real servers in Docker (about 79 MB of images on the first run). Without Docker they are skipped, so check the skipped count.
+
 What is and is not covered: [docs/PHASE7_RELIABILITY_MATRIX.md](docs/PHASE7_RELIABILITY_MATRIX.md). Browser checks: [docs/UI_VALIDATION.md](docs/UI_VALIDATION.md).
 
 ## Original project and attribution
