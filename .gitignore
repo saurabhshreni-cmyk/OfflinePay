@@ -38,6 +38,7 @@ application-secret*.properties
 node_modules/
 
 # Python environments and caches
+venv/
 .venv/
 .venv-ml/
 __pycache__/

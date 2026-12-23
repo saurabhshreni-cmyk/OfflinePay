@@ -37,7 +37,8 @@ public class SimulationJournal {
     public synchronized void record(MeshPacket packet, BridgeIngestionService.IngestResult result, String bridge, int hops) {
         outcomes.merge(result.outcome(), 1L, Long::sum);
         String id = packet == null || packet.getPacketId() == null ? "unknown" : packet.getPacketId();
-        if (!"INVALID".equals(result.outcome())) pending.remove(id);
+        // After INVALID or FAILED nothing was settled, so the payment still awaits a valid delivery.
+        if (!Set.of("INVALID", "FAILED").contains(result.outcome())) pending.remove(id);
         events.addFirst(Map.of("time", Instant.now().toString(), "packetId", id,
                 "outcome", result.outcome(), "reason", result.reason() == null ? "" : result.reason(),
                 "bridge", bridge == null ? "unknown" : bridge, "hops", hops));

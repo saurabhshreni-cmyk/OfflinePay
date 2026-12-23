@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.*;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Public REST surface.
@@ -30,10 +31,10 @@ public class ApiController {
     @Autowired private ServerKeyHolder serverKey;
     @Autowired private DemoService demo;
     @Autowired private MeshSimulatorService mesh;
-    @Autowired private BridgeIngestionService bridge;
+    @Autowired private PacketIntake intake;
     @Autowired private AccountRepository accountRepo;
     @Autowired private TransactionRepository txRepo;
-    @Autowired private IdempotencyService idempotency;
+    @Autowired private PacketClaims claims;
     @Autowired private SimulationJournal journal;
 
     // ------------------------------------------------------------------ key
@@ -102,7 +103,7 @@ public class ApiController {
                 "hasObservedRound", observation.available(),
                 "lastRoundTransfers", observation.transfers(),
                 "lastRoundTransferCount", observation.totalTransfers(),
-                "idempotencyCacheSize", idempotency.size()
+                "idempotencyCacheSize", claims.size()
         );
     }
 
@@ -125,14 +126,18 @@ public class ApiController {
      * concurrent POSTs of the same ciphertext, and only one should settle.
      */
     @PostMapping("/mesh/flush")
-    public Map<String, Object> meshFlush() {
+    public ResponseEntity<Map<String, Object>> meshFlush() {
         List<MeshSimulatorService.BridgeUpload> uploads = mesh.collectBridgeUploads();
+        Set<String> outcomes = ConcurrentHashMap.newKeySet();
 
         List<Map<String, Object>> results = new ArrayList<>();
         // Upload them in parallel to actually exercise concurrent idempotency.
         uploads.parallelStream().forEach(up -> {
-            BridgeIngestionService.IngestResult r =
-                    bridge.ingest(up.packet(), up.bridgeNodeId(), up.packet().getHopCount());
+            // Once the queue has failed, do not make the phone wait for every other packet too.
+            BridgeIngestionService.IngestResult r = outcomes.contains("QUEUE_UNAVAILABLE")
+                    ? BridgeIngestionService.IngestResult.queueUnavailable("?")
+                    : intake.submit(up.packet(), up.bridgeNodeId(), up.packet().getHopCount());
+            outcomes.add(r.outcome());
             synchronized (results) {
                 results.add(Map.of(
                         "bridgeNode", up.bridgeNodeId(),
@@ -144,10 +149,13 @@ public class ApiController {
             }
         });
 
-        return Map.of(
-                "uploadsAttempted", uploads.size(),
-                "results", results
-        );
+        if (outcomes.contains("QUEUE_UNAVAILABLE")) {
+            return ResponseEntity.status(503).body(Map.of(
+                    "message", "The payment queue did not confirm every packet. The phones still hold them; upload again later.",
+                    "uploadsAttempted", uploads.size(), "results", results));
+        }
+        return ResponseEntity.status(outcomes.contains("QUEUED") ? 202 : 200)
+                .body(Map.of("uploadsAttempted", uploads.size(), "results", results));
     }
 
     @PostMapping("/mesh/reset")
@@ -169,9 +177,15 @@ public class ApiController {
             @RequestHeader(value = "X-Bridge-Node-Id", defaultValue = "unknown") String bridgeNodeId,
             @RequestHeader(value = "X-Hop-Count", defaultValue = "0") int hopCount) {
 
-        BridgeIngestionService.IngestResult r = bridge.ingest(packet, bridgeNodeId, hopCount);
-        return ResponseEntity.status("INVALID".equals(r.outcome()) ? 400 :
-                "REJECTED".equals(r.outcome()) ? 422 : 200).body(r);
+        BridgeIngestionService.IngestResult r = intake.submit(packet, bridgeNodeId, hopCount);
+        int status = switch (r.outcome()) {
+            case "INVALID" -> 400;
+            case "REJECTED" -> 422;
+            case "QUEUED" -> 202;
+            case "QUEUE_UNAVAILABLE" -> 503;
+            default -> 200;
+        };
+        return ResponseEntity.status(status).body(r);
     }
 
     // ------------------------------------------------------------- accounts

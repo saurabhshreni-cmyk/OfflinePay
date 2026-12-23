@@ -151,6 +151,15 @@ Packaged run (build first; Windows locks a running JAR):
 java -jar target/upi-offline-mesh-0.0.1-SNAPSHOT.jar
 ```
 
+Optional, local only: settle payments through Kafka, with claims and the rate limit in Redis (needs Docker). The default run and the live demo use neither.
+
+```powershell
+docker compose -f docker-compose.kafka.yml up -d
+java -jar target/upi-offline-mesh-0.0.1-SNAPSHOT.jar --spring.profiles.active=kafka
+```
+
+Uploads then answer `202 QUEUED` and a consumer settles them. Stop both servers with `docker compose -f docker-compose.kafka.yml stop`. Design and limits: [docs/KAFKA_REDIS_DESIGN.md](docs/KAFKA_REDIS_DESIGN.md).
+
 A rehearsed 4-minute walkthrough and a seed script that creates a second ledger page are in [docs/DEMO.md](docs/DEMO.md). Hosting notes: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Running tests
@@ -162,6 +171,8 @@ node --test tests/dashboard.test.cjs
 # against a running local app:
 node tests/runtime-smoke.cjs http://127.0.0.1:8080
 ```
+
+The Kafka and Redis tests start real servers in Docker (about 79 MB of images on the first run). Without Docker they are skipped, so check the skipped count.
 
 What is and is not covered: [docs/PHASE7_RELIABILITY_MATRIX.md](docs/PHASE7_RELIABILITY_MATRIX.md). Browser checks: [docs/UI_VALIDATION.md](docs/UI_VALIDATION.md).
 

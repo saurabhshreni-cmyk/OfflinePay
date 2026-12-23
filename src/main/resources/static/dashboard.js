@@ -53,14 +53,16 @@ const OfflinePay = (() => {
         }
         const count = name => results.filter(r => r.outcome === name).length;
         const settled = count('SETTLED'), rejected = count('REJECTED');
-        const duplicates = count('DUPLICATE_DROPPED'), invalid = count('INVALID');
+        const duplicates = count('DUPLICATE_DROPPED'), invalid = count('INVALID'), queued = count('QUEUED');
         const parts = [];
+        if (queued) parts.push(`${queued} queued`);
         if (settled) parts.push(`${settled} settled`);
         if (rejected) parts.push(`${rejected} rejected`);
         if (duplicates) parts.push(`${duplicates} duplicate${duplicates === 1 ? '' : 's'} dropped`);
         if (invalid) parts.push(`${invalid} invalid`);
         return { tone: rejected || invalid ? 'bad' : settled ? 'ok' : 'info',
-            message: `Bridge upload: ${parts.join(', ')}.` };
+            message: `Bridge upload: ${parts.join(', ')}.${queued ? ' The result will appear in the ledger and delivery history.' : ''}`,
+            ...(queued ? { queued: true } : {}) };
     }
     function money(value) { return '₹' + Number(value).toFixed(2); }
     function createDeviceRenderer(doc, host, onToggle) {
@@ -229,7 +231,7 @@ if (typeof document !== 'undefined') {
         if (className) node.className = className;
         return node;
     };
-    const STATUS_LABELS = new Set(['SETTLED', 'REJECTED', 'INVALID', 'DUPLICATE_DROPPED']);
+    const STATUS_LABELS = new Set(['SETTLED', 'REJECTED', 'INVALID', 'DUPLICATE_DROPPED', 'FAILED']);
     let refreshing = null;
     let acting = false;
     let latestTransactions = null;
@@ -641,7 +643,8 @@ if (typeof document !== 'undefined') {
         result.results.forEach(r => log(`${r.packetId}: ${r.outcome}${r.reason ? ' (' + r.reason + ')' : ''}`));
         const outcome = OfflinePay.flushOutcome(result);
         toast(outcome.message, outcome.tone);
-        setStage(outcome.tone === 'ok' ? 5 : 1, outcome.tone === 'ok' ? 4 : 0);
+        if (outcome.queued) setStage(4); // uploaded, not settled yet
+        else setStage(outcome.tone === 'ok' ? 5 : 1, outcome.tone === 'ok' ? 4 : 0);
         return outcome;
     }
     window.sendPacket = () => action(async () => {
