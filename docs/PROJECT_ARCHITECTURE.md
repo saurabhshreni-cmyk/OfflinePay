@@ -1,13 +1,14 @@
 # OfflinePay architecture (current simulator)
 
-OfflinePay is a single Spring Boot process with a Thymeleaf page, plain browser JavaScript, five in-process virtual mesh devices, and an in-memory H2 ledger. There is no Bluetooth transport, bank/UPI connection, real account identity, or persistent multi-device network. Start and test commands are in `README.md`; the local presentation is in `docs/DEMO.md`.
+By default, and on the live demo, OfflinePay is a single Spring Boot process with a Thymeleaf page, plain browser JavaScript, five in-process virtual mesh devices, and an in-memory H2 ledger. There is no Bluetooth transport, bank/UPI connection, real account identity, or persistent multi-device network. Start and test commands are in `README.md`; the local presentation is in `docs/DEMO.md`.
 
 ```text
 dashboard.html + dashboard.js
     | REST (same loopback process)
 ApiController ── DemoService → MeshSimulatorService / VirtualDevice
     |                                | last-round copy observations
-    |                         BridgeIngestionService
+    |                         PacketIntake (default: DirectPacketIntake)
+    |                         → BridgeIngestionService
     |                         → decrypt + sender signature + freshness
     |                         → persisted-hash check + idempotency claim
     |                         → SettlementService → Account/Transaction JPA → H2
@@ -24,6 +25,21 @@ The dashboard reads `/api/accounts`, `/api/transactions/page`, `/api/transaction
 H2 uses `jdbc:h2:mem:upimesh;DB_CLOSE_DELAY=-1` and `create-drop`: data survives pool refreshes inside one JVM but disappears on restart. Keys, mesh packets, recent-send journal and deduplication cache are likewise process-local. `/api/mesh/reset` clears queued packets and related pending state while retaining ledger, balances and replay protection; a process restart resets the demo accounts and ledger. `scripts/prepare-demo.cjs` requires a fresh empty ledger and creates 21 settled sample transactions for the second page.
 
 The default binding is `127.0.0.1:8080`, with H2 console disabled. Locally the demo endpoints are open. When an operator password is configured (mandatory on any non-loopback bind), `SecurityConfig` protects every mutating `/api` call with stateless HTTP Basic while leaving the dashboard, `/health` and read-only endpoints public. Hosting remains a single shared simulator with no per-visitor isolation or persistence; see [SECURITY.md](SECURITY.md) and [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Optional Kafka and Redis path (local only)
+
+The Spring profile `kafka` changes how an uploaded packet reaches settlement. It runs on your own computer with Docker (`docker-compose.kafka.yml`). It is not deployed: the live demo uses the default profile, which creates no Kafka or Redis objects.
+
+```text
+/api/bridge/ingest or /api/mesh/flush
+    → KafkaPacketIntake → topic offlinepay.packets → 202 QUEUED (503 if Kafka does not confirm)
+    → SettlementConsumer → BridgeIngestionService → SettlementService → H2
+          bad packet, or still failing after about 47 s of retries
+          → DeadLetterRecoverer → topic offlinepay.packets.dlt (no automatic replay)
+Redis: 30-second packet claims, last outcomes (24 h), rate-limit counters
+```
+
+The settlement code is the same in both profiles. The unique packet hash in the ledger stays the final guard, and payments still settle when Redis is stopped. `GET /api/bridge/status/{packetHash}` exists only in this profile. H2 and the keys are still in memory, so run only one copy of the application. Details, limits and tests: [KAFKA_REDIS_DESIGN.md](KAFKA_REDIS_DESIGN.md).
 
 ## Hosting additions
 
