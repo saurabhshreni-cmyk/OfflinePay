@@ -72,72 +72,38 @@ public class BridgeIngestionService {
         return result;
     }
 
+    /**
+     * Same settlement for a packet read from a queue, except that an unexpected error is thrown and
+     * not turned into INVALID. The caller must then keep the message and deliver it again.
+     */
+    public IngestResult ingestQueued(MeshPacket packet, String bridgeNodeId, int hopCount) throws Exception {
+        IngestResult result;
+        try {
+            result = settleOnce(packet, bridgeNodeId, hopCount);
+        } catch (IllegalArgumentException e) {
+            result = IngestResult.invalid("?", "invalid_packet");
+        }
+        if ("DUPLICATE_DROPPED".equals(result.outcome()) && !transactions.existsByPacketHash(result.packetHash())) {
+            // Someone holds the claim but has not settled. Dropping this copy could lose the payment.
+            throw new IllegalStateException("Packet is claimed but not in the ledger yet");
+        }
+        journal.record(packet, result, bridgeNodeId, hopCount);
+        return result;
+    }
+
+    /** Cheap checks that need no decryption. */
+    public static boolean isMalformed(MeshPacket packet, String bridgeNodeId, int hopCount) {
+        return packet == null || packet.getCiphertext() == null || packet.getCiphertext().length() > 16384
+                || hopCount < 0 || hopCount > 64 || isBridgeNameTooLong(bridgeNodeId);
+    }
+
+    private static boolean isBridgeNameTooLong(String bridgeNodeId) {
+        return bridgeNodeId != null && bridgeNodeId.length() > MAX_BRIDGE_NAME_LENGTH;
+    }
+
     private IngestResult process(MeshPacket packet, String bridgeNodeId, int hopCount) {
         try {
-            if (packet == null || packet.getCiphertext() == null || packet.getCiphertext().length() > 16384
-                    || hopCount < 0 || hopCount > 64) {
-                return IngestResult.invalid("?", "invalid_packet");
-            }
-            if (bridgeNodeId != null && bridgeNodeId.length() > MAX_BRIDGE_NAME_LENGTH) {
-                return IngestResult.invalid("?", "invalid_bridge_name");
-            }
-            String packetHash = crypto.hashCiphertext(packet.getCiphertext());
-
-            // ---- Decrypt ----
-            PaymentInstruction instruction;
-            try {
-                instruction = crypto.decrypt(packet.getCiphertext());
-            } catch (Exception e) {
-                log.warn("Decryption failed for packet {}: {}",
-                        packetHash.substring(0, 12) + "...", e.getMessage());
-                return IngestResult.invalid(packetHash, "decryption_failed");
-            }
-
-            if (!senderKeys.verify(instruction.getSenderVpa(), packet.getCiphertext(), packet.getSignature())) {
-                return IngestResult.invalid(packetHash, "invalid_signature");
-            }
-            if (instruction.getSignedAt() == null) return IngestResult.invalid(packetHash, "invalid_instruction");
-
-            // ---- Freshness check (replay protection) ----
-            long ageSeconds = (Instant.now().toEpochMilli() - instruction.getSignedAt()) / 1000;
-            if (ageSeconds > maxAgeSeconds) {
-                log.warn("Packet {} too old ({}s), rejected",
-                        packetHash.substring(0, 12) + "...", ageSeconds);
-                return IngestResult.invalid(packetHash, "stale_packet");
-            }
-            if (ageSeconds < -300) { // small clock-skew tolerance
-                return IngestResult.invalid(packetHash, "future_dated");
-            }
-
-            // Authenticate before claiming: forged signatures must not poison valid delivery.
-            if (transactions.existsByPacketHash(packetHash) || !idempotency.claim(packetHash)) {
-                return IngestResult.duplicate(packetHash);
-            }
-
-            // ---- Settle ----
-            Transaction tx;
-            try {
-                synchronized (settlementLock) {
-                    tx = settlement.settle(instruction, packetHash, bridgeNodeId, hopCount);
-                }
-            } catch (RuntimeException failed) {
-                // A constraint error is a duplicate only if this packet really is in the ledger.
-                boolean alreadyInLedger = false;
-                try {
-                    alreadyInLedger = failed instanceof DataIntegrityViolationException
-                            && transactions.existsByPacketHash(packetHash);
-                } finally {
-                    // Otherwise nothing was committed, so free the claim and let a redelivery retry.
-                    if (!alreadyInLedger) idempotency.release(packetHash);
-                }
-                if (alreadyInLedger) return IngestResult.duplicate(packetHash);
-                throw failed;
-            }
-            if (tx.getStatus() == Transaction.Status.REJECTED) {
-                return new IngestResult("REJECTED", packetHash, "insufficient_funds", tx.getId());
-            }
-            return IngestResult.settled(packetHash, tx);
-
+            return settleOnce(packet, bridgeNodeId, hopCount);
         } catch (IllegalArgumentException e) {
             return IngestResult.invalid("?", "invalid_packet");
         } catch (Exception e) {
@@ -146,12 +112,82 @@ public class BridgeIngestionService {
         }
     }
 
+    private IngestResult settleOnce(MeshPacket packet, String bridgeNodeId, int hopCount) throws Exception {
+        if (isMalformed(packet, bridgeNodeId, hopCount)) {
+            return IngestResult.invalid("?",
+                    isBridgeNameTooLong(bridgeNodeId) ? "invalid_bridge_name" : "invalid_packet");
+        }
+        String packetHash = crypto.hashCiphertext(packet.getCiphertext());
+
+        // ---- Decrypt ----
+        PaymentInstruction instruction;
+        try {
+            instruction = crypto.decrypt(packet.getCiphertext());
+        } catch (Exception e) {
+            log.warn("Decryption failed for packet {}: {}",
+                    packetHash.substring(0, 12) + "...", e.getMessage());
+            return IngestResult.invalid(packetHash, "decryption_failed");
+        }
+
+        if (!senderKeys.verify(instruction.getSenderVpa(), packet.getCiphertext(), packet.getSignature())) {
+            return IngestResult.invalid(packetHash, "invalid_signature");
+        }
+        if (instruction.getSignedAt() == null) return IngestResult.invalid(packetHash, "invalid_instruction");
+
+        // ---- Freshness check (replay protection) ----
+        long ageSeconds = (Instant.now().toEpochMilli() - instruction.getSignedAt()) / 1000;
+        if (ageSeconds > maxAgeSeconds) {
+            log.warn("Packet {} too old ({}s), rejected",
+                    packetHash.substring(0, 12) + "...", ageSeconds);
+            return IngestResult.invalid(packetHash, "stale_packet");
+        }
+        if (ageSeconds < -300) { // small clock-skew tolerance
+            return IngestResult.invalid(packetHash, "future_dated");
+        }
+
+        // Authenticate before claiming: forged signatures must not poison valid delivery.
+        if (transactions.existsByPacketHash(packetHash) || !idempotency.claim(packetHash)) {
+            return IngestResult.duplicate(packetHash);
+        }
+
+        // ---- Settle ----
+        Transaction tx;
+        try {
+            synchronized (settlementLock) {
+                tx = settlement.settle(instruction, packetHash, bridgeNodeId, hopCount);
+            }
+        } catch (RuntimeException failed) {
+            // A constraint error is a duplicate only if this packet really is in the ledger.
+            boolean alreadyInLedger = false;
+            try {
+                alreadyInLedger = failed instanceof DataIntegrityViolationException
+                        && transactions.existsByPacketHash(packetHash);
+            } finally {
+                // Otherwise nothing was committed, so free the claim and let a redelivery retry.
+                if (!alreadyInLedger) idempotency.release(packetHash);
+            }
+            if (alreadyInLedger) return IngestResult.duplicate(packetHash);
+            throw failed;
+        }
+        if (tx.getStatus() == Transaction.Status.REJECTED) {
+            return new IngestResult("REJECTED", packetHash, "insufficient_funds", tx.getId());
+        }
+        return IngestResult.settled(packetHash, tx);
+    }
+
     public record IngestResult(String outcome, String packetHash, String reason, Long transactionId) {
         public static IngestResult settled(String hash, Transaction tx) {
             return new IngestResult("SETTLED", hash, null, tx.getId());
         }
         public static IngestResult duplicate(String hash) {
             return new IngestResult("DUPLICATE_DROPPED", hash, null, null);
+        }
+        /** Stored in the queue; not settled yet. */
+        public static IngestResult queued(String hash) {
+            return new IngestResult("QUEUED", hash, null, null);
+        }
+        public static IngestResult queueUnavailable(String hash) {
+            return new IngestResult("QUEUE_UNAVAILABLE", hash, "queue_unavailable", null);
         }
         public static IngestResult invalid(String hash, String reason) {
             return new IngestResult("INVALID", hash, reason, null);

@@ -1,10 +1,10 @@
 # Kafka and Redis design
 
-**Status: PLANNED. Nothing here is built or tested, except where marked "checked".**
+**Status:** the Kafka producer, topic, consumer, 202/503 answers and dashboard text are **built and tested** (tests 1 to 4 below, Kafka down in 9, and redelivery after an error). **Planned:** Redis, limited retries, the dead-letter topic and the status API. Until then a failed message is tried again every second without a limit, and bad packets are recorded as `INVALID` and skipped.
 
 ## Profiles
 
-Kafka and Redis run only with the Spring profile `kafka`, on a laptop with Docker. The default profile keeps today's direct settlement, because Render has no Kafka or Redis. The libraries will be in the JAR, so the default settings must turn off Spring's Kafka and Redis auto-configuration.
+Kafka and Redis run only with the Spring profile `kafka`, on a laptop with Docker. The default profile keeps today's direct settlement, because Render has no Kafka or Redis. The Kafka library is in the JAR, so the default settings turn off Spring's Kafka auto-configuration. Redis will do the same.
 
 ## Flow
 
@@ -60,20 +60,20 @@ The database unique index stays the final guard.
 
 ## Limits
 
-H2 and the keys are in memory. We claim recovery only after **stopping and starting the consumer**, not after an app restart. After a restart the keys are new, so old messages cannot be decrypted: they go **straight to the dead-letter topic** as `INVALID`, with no retry and no money moved. There is one broker and one app, and dead letters are replayed by hand.
+H2 and the keys are in memory. We claim recovery only after **stopping and starting the consumer**, not after an app restart. After a restart the keys are new, so old messages cannot be decrypted: they go **straight to the dead-letter topic** as `INVALID`, with no retry and no money moved. Run only one app: a second one has other keys and would mark the first one's packets `INVALID`. Age is checked when a packet is settled, so one that waits past 24 h is refused. One broker; dead letters are replayed by hand.
 
 ## Docker
 
-Sizes come from the registry; nothing was pulled. "On disk" is compressed plus unpacked.
+"On disk" is compressed plus unpacked. The Redis image is not pulled yet.
 
 | Image | Download | On disk |
 | --- | --- | --- |
 | `apache/kafka-native:3.9.2` (for development and testing) | 51 MB | 190 MB |
 | `redis:7.4-alpine` | 16 MB | 57 MB |
-| `testcontainers/ryuk:0.12.0` (test cleanup) | 12 MB | about 20 MB |
-| **Total** | **about 79 MB** | **about 270 MB** |
+| `testcontainers/ryuk:0.12.0` (test cleanup) | 12 MB | 29 MB |
+| **Total** | **about 79 MB** | **about 277 MB** |
 
-**Testcontainers (checked on Docker 29.8.2):** 1.19.8, the Spring Boot 3.3.5 default, **cannot connect**. **1.21.4** connects, so we use it. Starting containers with it is not tested yet.
+**Testcontainers (checked on Docker 29.8.2):** 1.19.8, the Spring Boot 3.3.5 default, **cannot connect**. **1.21.4** connects, so we use it.
 
 ## Tests
 

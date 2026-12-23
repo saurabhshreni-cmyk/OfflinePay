@@ -295,6 +295,21 @@ test('bridge upload outcome is summarized with a tone for the notification', () 
         'Bridge upload: 1 duplicate dropped.');
     assert.equal(flushOutcome(undefined).tone, 'info');
 });
+test('queued uploads are shown as queued, never as settled', () => {
+    const { flushOutcome } = require('../src/main/resources/static/dashboard.js');
+    const queued = flushOutcome({ uploadsAttempted: 2, results: [{ outcome: 'QUEUED' }, { outcome: 'QUEUED' }] });
+    assert.equal(queued.tone, 'info');
+    assert.equal(queued.queued, true);
+    assert.equal(queued.message,
+        'Bridge upload: 2 queued. The result will appear in the ledger and delivery history.');
+    assert.equal(flushOutcome({ uploadsAttempted: 1, results: [{ outcome: 'SETTLED' }] }).queued, undefined);
+});
+test('an unavailable queue is reported as an error with the server message', async () => {
+    const OfflinePay = require('../src/main/resources/static/dashboard.js');
+    const fetcher = async () => ({ ok: false, status: 503, json: async () => ({ message: 'upload again later' }) });
+    await assert.rejects(() => OfflinePay.request('/api/mesh/flush', { method: 'POST' }, fetcher),
+        error => error.status === 503 && error.message === 'upload again later');
+});
 test('summary metrics are toned only when a meaningful count is non-zero', () => {
     const { metricTone } = require('../src/main/resources/static/dashboard.js');
     assert.equal(metricTone('Settled transactions', 3), 'ok');
