@@ -29,6 +29,8 @@ import java.time.Instant;
 public class BridgeIngestionService {
 
     private static final Logger log = LoggerFactory.getLogger(BridgeIngestionService.class);
+    /** Length of the bridge_node_id column in the ledger. */
+    private static final int MAX_BRIDGE_NAME_LENGTH = 255;
 
     private final HybridCryptoService crypto;
     private final IdempotencyService idempotency;
@@ -76,6 +78,9 @@ public class BridgeIngestionService {
                     || hopCount < 0 || hopCount > 64) {
                 return IngestResult.invalid("?", "invalid_packet");
             }
+            if (bridgeNodeId != null && bridgeNodeId.length() > MAX_BRIDGE_NAME_LENGTH) {
+                return IngestResult.invalid("?", "invalid_bridge_name");
+            }
             String packetHash = crypto.hashCiphertext(packet.getCiphertext());
 
             // ---- Decrypt ----
@@ -115,12 +120,17 @@ public class BridgeIngestionService {
                 synchronized (settlementLock) {
                     tx = settlement.settle(instruction, packetHash, bridgeNodeId, hopCount);
                 }
-            } catch (DataIntegrityViolationException alreadyPersisted) {
-                // The unique packet-hash index fired: this packet is already in the ledger.
-                return IngestResult.duplicate(packetHash);
             } catch (RuntimeException failed) {
-                // Nothing was committed, so free the claim and let a redelivery retry.
-                idempotency.release(packetHash);
+                // A constraint error is a duplicate only if this packet really is in the ledger.
+                boolean alreadyInLedger = false;
+                try {
+                    alreadyInLedger = failed instanceof DataIntegrityViolationException
+                            && transactions.existsByPacketHash(packetHash);
+                } finally {
+                    // Otherwise nothing was committed, so free the claim and let a redelivery retry.
+                    if (!alreadyInLedger) idempotency.release(packetHash);
+                }
+                if (alreadyInLedger) return IngestResult.duplicate(packetHash);
                 throw failed;
             }
             if (tx.getStatus() == Transaction.Status.REJECTED) {

@@ -39,7 +39,7 @@ Today `process()` in `BridgeIngestionService` turns unexpected errors into `INVA
 | Unreadable message, bad decryption or signature, too old, future-dated, invalid instruction | Straight to the dead-letter topic, recorded once as `INVALID` |
 | Settled, rejected (no funds), duplicate | Normal results, not errors |
 
-A database constraint error counts as a duplicate only if the ledger has that hash. Today any such error is reported as a duplicate (read in code, not run).
+A database constraint error counts as a duplicate only if the ledger has that hash. The direct path already works this way.
 
 ## Redis
 
@@ -77,7 +77,7 @@ Sizes come from the registry; nothing was pulled. "On disk" is compressed plus u
 
 ## Tests
 
-1. All 66 existing tests pass; the default profile creates no Kafka or Redis beans.
+1. All existing tests pass; the default profile creates no Kafka or Redis beans.
 2. One packet goes through the topic and makes one ledger row.
 3. The same packet 100 times gives one settlement.
 4. Stop the consumer, queue packets, start it: each settles once, none lost.

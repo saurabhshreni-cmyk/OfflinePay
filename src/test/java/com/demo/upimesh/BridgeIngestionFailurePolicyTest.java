@@ -12,6 +12,7 @@ import com.demo.upimesh.service.SettlementService;
 import com.demo.upimesh.service.SimulationJournal;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
@@ -78,6 +79,8 @@ class BridgeIngestionFailurePolicyTest {
     }
 
     @Test void uniqueHashCollisionIsReportedAsDuplicateAndKeepsTheClaim() {
+        // Not in the ledger at the first check, but there once the unique index has fired.
+        when(transactions.existsByPacketHash(HASH)).thenReturn(false, true);
         when(settlement.settle(any(), anyString(), anyString(), anyInt()))
                 .thenThrow(new DataIntegrityViolationException("unique packet_hash"));
 
@@ -87,5 +90,18 @@ class BridgeIngestionFailurePolicyTest {
         assertEquals(1, idempotency.size());
         assertEquals("DUPLICATE_DROPPED", service.ingest(packet, "bridge", 1).outcome());
         verify(settlement, times(1)).settle(any(), anyString(), anyString(), anyInt());
+    }
+
+    @Test void failedLedgerCheckAfterConstraintErrorStillReleasesTheClaim() {
+        when(settlement.settle(any(), anyString(), anyString(), anyInt()))
+                .thenThrow(new DataIntegrityViolationException("some constraint"));
+        when(transactions.existsByPacketHash(HASH)).thenReturn(false)
+                .thenThrow(new DataAccessResourceFailureException("database down"));
+
+        var result = service.ingest(packet, "bridge", 1);
+
+        assertEquals("INVALID", result.outcome());
+        assertEquals("internal_error", result.reason());
+        assertEquals(0, idempotency.size(), "a failed settlement must not keep its claim");
     }
 }
