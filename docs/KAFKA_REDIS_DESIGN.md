@@ -1,0 +1,89 @@
+# Kafka and Redis design
+
+**Status: PLANNED. Nothing here is built or tested, except where marked "checked".**
+
+## Profiles
+
+Kafka and Redis run only with the Spring profile `kafka`, on a laptop with Docker. The default profile keeps today's direct settlement, because Render has no Kafka or Redis. The libraries will be in the JAR, so the default settings must turn off Spring's Kafka and Redis auto-configuration.
+
+## Flow
+
+```text
+bridge upload -> gateway (size, hop, Base64 checks, hash) -> topic offlinepay.packets -> 202 QUEUED
+topic -> consumer (decrypt, signature, age, ledger check, Redis claim) -> settlement -> commit offset
+```
+
+| Item | Choice |
+| --- | --- |
+| Message | JSON: packetId, ciphertext, signature, createdAt, ttl, hopCount, bridgeNodeId, receivedAt. Payment details stay encrypted. |
+| Key | Packet hash. All copies of a packet go to one partition and are handled one by one. The sender is encrypted, so the gateway cannot use it as the key. |
+| Partitions | 3, one local broker. Dead-letter topic `offlinepay.packets.dlt`: also 3. |
+| Consumer group | `offlinepay-settlement`, 3 threads in the same app. The existing settlement lock still protects accounts. |
+| Offset | Auto-commit off, `AckMode.RECORD`: committed after the database commit. |
+
+If we crash after the database commit but before the offset commit, Kafka sends the message again and the ledger check drops it. This is at-least-once delivery with one settlement, not "exactly-once Kafka".
+
+## API and dashboard
+
+- **202** with `QUEUED` and the packet hash, sent only **after Kafka confirms it stored the message**. Bad basic input: **400**. No confirmation: **503**.
+- New `GET /api/bridge/status/{packetHash}` (operator only): reads the ledger, then Redis, else says `PENDING`.
+- The dashboard says "1 queued"; its 3-second refresh then shows the result. `flushOutcome()` needs a small change for `QUEUED`.
+
+## Errors
+
+Today `process()` in `BridgeIngestionService` turns unexpected errors into `INVALID`. Kafka would see success and never retry. The consumer will use a version that throws them. The default profile keeps today's answers.
+
+| Case | Action |
+| --- | --- |
+| Database error, version conflict, claim held with no ledger row, any unexpected error | Retry after 1, 2, 4, 8, 16, 16 s (47 s), then dead-letter topic as `FAILED`. This blocks the partition meanwhile. |
+| Unreadable message, bad decryption or signature, too old, future-dated, invalid instruction | Straight to the dead-letter topic, recorded once as `INVALID` |
+| Settled, rejected (no funds), duplicate | Normal results, not errors |
+
+A database constraint error counts as a duplicate only if the ledger has that hash. Today any such error is reported as a duplicate (read in code, not run).
+
+## Redis
+
+| Key | Value | TTL |
+| --- | --- | --- |
+| `offlinepay:claim:{hash}` | Owner token, set with `SET NX EX`; only the owner deletes it | 30 s |
+| `offlinepay:outcome:{hash}` | Last outcome, only for the status API | 24 h |
+| `offlinepay:rate:{client}:{minute}` | Request count, limit from `RATE_LIMIT_PER_MINUTE` | 2 min |
+
+The database unique index stays the final guard.
+
+**Crash between claim and commit:** there is a claim but no ledger row and no offset commit, so Kafka sends the message again. "Claim held, no ledger row" means **retry, never drop**. The claim ends after 30 s, inside the 47 s of retries, so the payment then settles. If the first worker was only slow, the unique index stops a second settlement.
+
+## If something is down
+
+- **Kafka:** no confirmation within a few seconds, so 503. The phone still holds the packet and can upload again. If the message was saved after all, the second copy is a duplicate.
+- **Redis:** settlement goes on, guarded by the ledger check and unique index. Rate limiting stays on, using today's in-memory counter in each app. Counts start from zero when it switches, so a client may briefly get extra calls.
+
+## Limits
+
+H2 and the keys are in memory. We claim recovery only after **stopping and starting the consumer**, not after an app restart. After a restart the keys are new, so old messages cannot be decrypted: they go **straight to the dead-letter topic** as `INVALID`, with no retry and no money moved. There is one broker and one app, and dead letters are replayed by hand.
+
+## Docker
+
+Sizes come from the registry; nothing was pulled. "On disk" is compressed plus unpacked.
+
+| Image | Download | On disk |
+| --- | --- | --- |
+| `apache/kafka-native:3.9.2` (for development and testing) | 51 MB | 190 MB |
+| `redis:7.4-alpine` | 16 MB | 57 MB |
+| `testcontainers/ryuk:0.12.0` (test cleanup) | 12 MB | about 20 MB |
+| **Total** | **about 79 MB** | **about 270 MB** |
+
+**Testcontainers (checked on Docker 29.8.2):** 1.19.8, the Spring Boot 3.3.5 default, **cannot connect**. **1.21.4** connects, so we use it. Starting containers with it is not tested yet.
+
+## Tests
+
+1. All 66 existing tests pass; the default profile creates no Kafka or Redis beans.
+2. One packet goes through the topic and makes one ledger row.
+3. The same packet 100 times gives one settlement.
+4. Stop the consumer, queue packets, start it: each settles once, none lost.
+5. Database error twice, then success: settles once. Error every time: dead-letter topic, no money moved.
+6. Bad signature: dead-letter topic, no retry.
+7. Leftover claim with no ledger row: settles after the claim ends.
+8. Message delivered again after the commit: dropped.
+9. Redis stopped: still settles once. Kafka stopped: 503, and a later upload settles.
+10. Rate limit: 429 over the limit, and it resets the next minute.
