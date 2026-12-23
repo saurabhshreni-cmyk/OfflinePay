@@ -1,5 +1,6 @@
 package com.demo.upimesh.kafka;
 
+import com.demo.upimesh.redis.PacketOutcomes;
 import com.demo.upimesh.service.BridgeIngestionService;
 import com.demo.upimesh.service.BridgeIngestionService.IngestResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,10 +22,12 @@ public class SettlementConsumer {
     private static final Logger log = LoggerFactory.getLogger(SettlementConsumer.class);
 
     private final BridgeIngestionService bridge;
+    private final PacketOutcomes outcomes;
     private final ObjectMapper json;
 
-    public SettlementConsumer(BridgeIngestionService bridge, ObjectMapper json) {
+    public SettlementConsumer(BridgeIngestionService bridge, PacketOutcomes outcomes, ObjectMapper json) {
         this.bridge = bridge;
+        this.outcomes = outcomes;
         this.json = json;
     }
 
@@ -34,6 +37,7 @@ public class SettlementConsumer {
                 .orElseThrow(() -> new BadPacketException("unreadable_message"));
         IngestResult result = settle(message);
         if ("INVALID".equals(result.outcome())) throw new BadPacketException(result.reason());
+        if (!"DUPLICATE_DROPPED".equals(result.outcome())) outcomes.save(record.key(), result.outcome());
         log.info("Queued packet processed: {}", result.outcome());
     }
 

@@ -13,6 +13,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.UUID;
 
 /**
  * Orchestrates the full server-side pipeline for one inbound packet from a
@@ -33,7 +34,7 @@ public class BridgeIngestionService {
     private static final int MAX_BRIDGE_NAME_LENGTH = 255;
 
     private final HybridCryptoService crypto;
-    private final IdempotencyService idempotency;
+    private final PacketClaims claims;
     private final SettlementService settlement;
     private final DemoSenderKeys senderKeys;
     private final TransactionRepository transactions;
@@ -48,12 +49,12 @@ public class BridgeIngestionService {
      */
     private final Object settlementLock = new Object();
 
-    public BridgeIngestionService(HybridCryptoService crypto, IdempotencyService idempotency,
+    public BridgeIngestionService(HybridCryptoService crypto, PacketClaims claims,
             SettlementService settlement, DemoSenderKeys senderKeys,
             TransactionRepository transactions, SimulationJournal journal,
             @Value("${upi.mesh.packet-max-age-seconds:86400}") long maxAgeSeconds) {
         this.crypto = crypto;
-        this.idempotency = idempotency;
+        this.claims = claims;
         this.settlement = settlement;
         this.senderKeys = senderKeys;
         this.transactions = transactions;
@@ -152,7 +153,8 @@ public class BridgeIngestionService {
         }
 
         // Authenticate before claiming: forged signatures must not poison valid delivery.
-        if (transactions.existsByPacketHash(packetHash) || !idempotency.claim(packetHash)) {
+        String owner = UUID.randomUUID().toString();
+        if (transactions.existsByPacketHash(packetHash) || !claims.claim(packetHash, owner)) {
             return IngestResult.duplicate(packetHash);
         }
 
@@ -170,7 +172,7 @@ public class BridgeIngestionService {
                         && transactions.existsByPacketHash(packetHash);
             } finally {
                 // Otherwise nothing was committed, so free the claim and let a redelivery retry.
-                if (!alreadyInLedger) idempotency.release(packetHash);
+                if (!alreadyInLedger) claims.release(packetHash, owner);
             }
             if (alreadyInLedger) return IngestResult.duplicate(packetHash);
             throw failed;

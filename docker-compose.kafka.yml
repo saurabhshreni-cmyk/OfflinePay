@@ -1,6 +1,6 @@
-# One local Kafka broker for the "kafka" Spring profile. Development only.
+# One local Kafka broker and one Redis for the "kafka" Spring profile. Development only.
 #   Start: docker compose -f docker-compose.kafka.yml up -d
-#   Stop:  docker compose -f docker-compose.kafka.yml stop     (keeps the container and its messages)
+#   Stop:  docker compose -f docker-compose.kafka.yml stop     (keeps the containers and the Kafka messages)
 name: offlinepay-kafka
 services:
   kafka:
@@ -23,3 +23,13 @@ services:
     tmpfs:
       - /etc/kafka/secrets
       - /mnt/shared/config
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: offlinepay-redis
+    # Memory only: everything in it is short-lived.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:6379:6379" # this machine only
+    tmpfs:
+      - /data

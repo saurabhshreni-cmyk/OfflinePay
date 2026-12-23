@@ -30,7 +30,7 @@ public class HostedResetService {
     private final AccountRepository accounts;
     private final TransactionRepository transactions;
     private final DemoService demo;
-    private final IdempotencyService idempotency;
+    private final PacketClaims claims;
     private final MeshSimulatorService mesh;
     private final SimulationJournal journal;
     private final BridgeIngestionService bridge;
@@ -39,13 +39,13 @@ public class HostedResetService {
 
     public HostedResetService(@Value("${offlinepay.hosted.reset-minutes:0}") long resetMinutes,
             AccountRepository accounts, TransactionRepository transactions, DemoService demo,
-            IdempotencyService idempotency, MeshSimulatorService mesh, SimulationJournal journal,
+            PacketClaims claims, MeshSimulatorService mesh, SimulationJournal journal,
             BridgeIngestionService bridge, TransactionTemplate tx) {
         this.resetMinutes = resetMinutes;
         this.accounts = accounts;
         this.transactions = transactions;
         this.demo = demo;
-        this.idempotency = idempotency;
+        this.claims = claims;
         this.mesh = mesh;
         this.journal = journal;
         this.bridge = bridge;
@@ -71,7 +71,7 @@ public class HostedResetService {
             } catch (GeneralSecurityException failure) {
                 throw new IllegalStateException("Could not re-seed demo accounts", failure);
             }
-            idempotency.clear();
+            claims.clear();
             journal.reset();
             mesh.restoreDefaults();
             lastReset = Instant.now();

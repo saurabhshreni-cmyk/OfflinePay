@@ -151,14 +151,14 @@ Packaged run (build first; Windows locks a running JAR):
 java -jar target/upi-offline-mesh-0.0.1-SNAPSHOT.jar
 ```
 
-Optional, local only: settle payments through Kafka (needs Docker). The default run and the live demo do not use Kafka.
+Optional, local only: settle payments through Kafka, with claims and the rate limit in Redis (needs Docker). The default run and the live demo use neither.
 
 ```powershell
 docker compose -f docker-compose.kafka.yml up -d
 java -jar target/upi-offline-mesh-0.0.1-SNAPSHOT.jar --spring.profiles.active=kafka
 ```
 
-Uploads then answer `202 QUEUED` and a consumer settles them. Stop the broker with `docker compose -f docker-compose.kafka.yml stop`. What is built and what is planned: [docs/KAFKA_REDIS_DESIGN.md](docs/KAFKA_REDIS_DESIGN.md).
+Uploads then answer `202 QUEUED` and a consumer settles them. Stop both servers with `docker compose -f docker-compose.kafka.yml stop`. Design and limits: [docs/KAFKA_REDIS_DESIGN.md](docs/KAFKA_REDIS_DESIGN.md).
 
 A rehearsed 4-minute walkthrough and a seed script that creates a second ledger page are in [docs/DEMO.md](docs/DEMO.md). Hosting notes: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 

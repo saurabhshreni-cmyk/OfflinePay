@@ -1,6 +1,7 @@
 package com.demo.upimesh.service;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -9,11 +10,11 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * In-memory idempotency cache. In production this would be Redis with SETNX +
- * TTL — exactly the same semantics, just distributed across instances.
+ * In-memory idempotency cache, used by default. The "kafka" profile uses
+ * RedisPacketClaims instead.
  *
  * The contract:
- *   - claim(hash) returns true on first call, false on every call after that
+ *   - claim(hash, owner) returns true on first call, false on every call after that
  *     (within the TTL window)
  *   - the operation is atomic — even if 100 threads call claim(hash) at the
  *     same instant, exactly one returns true
@@ -22,9 +23,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * ConcurrentHashMap.putIfAbsent is the JVM-local equivalent of Redis SETNX.
  */
 @Service
-public class IdempotencyService {
+@Profile("!kafka")
+public class IdempotencyService implements PacketClaims {
 
-    private final Map<String, Instant> seen = new ConcurrentHashMap<>();
+    private record Claim(String owner, Instant at) {}
+
+    private final Map<String, Claim> seen = new ConcurrentHashMap<>();
 
     @Value("${upi.mesh.idempotency-ttl-seconds:86400}")
     private long ttlSeconds;
@@ -33,10 +37,9 @@ public class IdempotencyService {
      * Try to claim a hash. Returns true if this caller is the first; false if
      * someone else already claimed it (i.e. the packet is a duplicate).
      */
-    public boolean claim(String packetHash) {
-        Instant now = Instant.now();
-        Instant prev = seen.putIfAbsent(packetHash, now);
-        return prev == null;
+    @Override
+    public boolean claim(String packetHash, String owner) {
+        return seen.putIfAbsent(packetHash, new Claim(owner, Instant.now())) == null;
     }
 
     /**
@@ -44,10 +47,12 @@ public class IdempotencyService {
      * packet is processed rather than dropped as a duplicate. Never call this after a
      * successful settlement.
      */
-    public void release(String packetHash) {
-        seen.remove(packetHash);
+    @Override
+    public void release(String packetHash, String owner) {
+        seen.computeIfPresent(packetHash, (hash, claim) -> claim.owner().equals(owner) ? null : claim);
     }
 
+    @Override
     public int size() {
         return seen.size();
     }
@@ -56,10 +61,11 @@ public class IdempotencyService {
     @Scheduled(fixedDelay = 60_000)
     public void evictExpired() {
         Instant cutoff = Instant.now().minusSeconds(ttlSeconds);
-        seen.entrySet().removeIf(e -> e.getValue().isBefore(cutoff));
+        seen.entrySet().removeIf(e -> e.getValue().at().isBefore(cutoff));
     }
 
     /** Test/demo helper. */
+    @Override
     public void clear() {
         seen.clear();
     }

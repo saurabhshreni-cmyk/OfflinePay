@@ -34,7 +34,7 @@ public class ApiController {
     @Autowired private PacketIntake intake;
     @Autowired private AccountRepository accountRepo;
     @Autowired private TransactionRepository txRepo;
-    @Autowired private IdempotencyService idempotency;
+    @Autowired private PacketClaims claims;
     @Autowired private SimulationJournal journal;
 
     // ------------------------------------------------------------------ key
@@ -103,7 +103,7 @@ public class ApiController {
                 "hasObservedRound", observation.available(),
                 "lastRoundTransfers", observation.transfers(),
                 "lastRoundTransferCount", observation.totalTransfers(),
-                "idempotencyCacheSize", idempotency.size()
+                "idempotencyCacheSize", claims.size()
         );
     }
 

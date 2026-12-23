@@ -1,5 +1,6 @@
 package com.demo.upimesh.kafka;
 
+import com.demo.upimesh.redis.PacketOutcomes;
 import com.demo.upimesh.service.BridgeIngestionService.IngestResult;
 import com.demo.upimesh.service.SimulationJournal;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -34,13 +35,16 @@ public class DeadLetterRecoverer implements ConsumerRecordRecoverer {
 
     private final KafkaTemplate<Object, Object> kafka;
     private final SimulationJournal journal;
+    private final PacketOutcomes outcomes;
     private final ObjectMapper json;
     private final String deadLetterTopic;
 
-    public DeadLetterRecoverer(KafkaTemplate<Object, Object> kafka, SimulationJournal journal, ObjectMapper json,
+    public DeadLetterRecoverer(KafkaTemplate<Object, Object> kafka, SimulationJournal journal,
+            PacketOutcomes outcomes, ObjectMapper json,
             @Value("${offlinepay.kafka.dead-letter-topic}") String deadLetterTopic) {
         this.kafka = kafka;
         this.journal = journal;
+        this.outcomes = outcomes;
         this.json = json;
         this.deadLetterTopic = deadLetterTopic;
     }
@@ -59,7 +63,9 @@ public class DeadLetterRecoverer implements ConsumerRecordRecoverer {
         publish(copy, origin);
 
         log.warn("Moved {} to {}: {}", origin, deadLetterTopic, reason);
-        recordOutcome(failed.value(), bad == null ? "FAILED" : "INVALID", reason);
+        String outcome = bad == null ? "FAILED" : "INVALID";
+        outcomes.save(failed.key(), outcome);
+        recordOutcome(failed.value(), outcome, reason);
     }
 
     private void publish(ProducerRecord<Object, Object> copy, String origin) {

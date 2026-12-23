@@ -15,7 +15,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** The "kafka" profile when no broker answers (nothing listens on port 1). */
+/** The "kafka" profile when neither Kafka nor Redis answers (nothing listens on port 1). */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.datasource.url=jdbc:h2:mem:kafkaDown;DB_CLOSE_DELAY=-1",
         "spring.kafka.bootstrap-servers=127.0.0.1:1",
@@ -23,7 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "spring.kafka.admin.operation-timeout=1s",
         "spring.kafka.admin.properties.default.api.timeout.ms=1000",
         "spring.kafka.admin.properties.request.timeout.ms=1000",
-        "spring.kafka.listener.auto-startup=false"})
+        "spring.kafka.listener.auto-startup=false",
+        "spring.data.redis.port=1"})
 @ActiveProfiles("kafka")
 class KafkaDownTest {
     @Autowired DemoService demo;

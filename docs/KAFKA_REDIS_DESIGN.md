@@ -1,10 +1,10 @@
 # Kafka and Redis design
 
-**Status:** the Kafka producer, topic, consumer, 202/503 answers and dashboard text are **built and tested** (tests 1 to 6 below, and Kafka down in 9), and so are the retries and the dead-letter topic. **Planned:** Redis and the status API.
+**Status:** the Kafka producer, topic, consumer, 202/503 answers and dashboard text are **built and tested**, and so are the retries, the dead-letter topic, Redis and the status API. All tests below pass.
 
 ## Profiles
 
-Kafka and Redis run only with the Spring profile `kafka`, on a laptop with Docker. The default profile keeps today's direct settlement, because Render has no Kafka or Redis. The Kafka library is in the JAR, so the default settings turn off Spring's Kafka auto-configuration. Redis will do the same.
+Kafka and Redis run only with the Spring profile `kafka`, on a laptop with Docker. The default profile keeps today's direct settlement, because Render has no Kafka or Redis. The Kafka library is in the JAR, so the default settings turn off Spring's Kafka auto-configuration. The same goes for Redis.
 
 ## Flow
 
@@ -26,7 +26,7 @@ If we crash after the database commit but before the offset commit, Kafka sends 
 ## API and dashboard
 
 - **202** with `QUEUED` and the packet hash, sent only **after Kafka confirms it stored the message**. Bad basic input: **400**. No confirmation: **503**.
-- New `GET /api/bridge/status/{packetHash}` (operator only): reads the ledger, then Redis, else says `PENDING`.
+- New `GET /api/bridge/status/{packetHash}` (operator only): reads the ledger, then `INVALID` or `FAILED` from Redis, else says `PENDING`.
 - The dashboard says "1 queued"; its 3-second refresh then shows the result. `flushOutcome()` needs a small change for `QUEUED`.
 
 ## Errors
@@ -53,7 +53,7 @@ A database constraint error counts as a duplicate only if the ledger has that ha
 | --- | --- | --- |
 | `offlinepay:claim:{hash}` | Owner token, set with `SET NX EX`; only the owner deletes it | 30 s |
 | `offlinepay:outcome:{hash}` | Last outcome, only for the status API | 24 h |
-| `offlinepay:rate:{client}:{minute}` | Request count, limit from `RATE_LIMIT_PER_MINUTE` | 2 min |
+| `offlinepay:rate:{client}:{minute}` | Request count, limit from `RATE_LIMIT_PER_MINUTE`; count and expiry in one step | 2 min |
 
 The database unique index stays the final guard.
 
@@ -62,7 +62,7 @@ The database unique index stays the final guard.
 ## If something is down
 
 - **Kafka:** no confirmation within a few seconds, so 503. The phone still holds the packet and can upload again. If the message was saved after all, the second copy is a duplicate.
-- **Redis:** settlement goes on, guarded by the ledger check and unique index. Rate limiting stays on, using today's in-memory counter in each app. Counts start from zero when it switches, so a client may briefly get extra calls.
+- **Redis:** each call gives up after 0.5 s, and only one request at a time tries again. Settlement goes on, guarded by the ledger check and unique index. Rate limiting stays on, using today's in-memory counter in each app. Counts start from zero when it switches, so a client may briefly get extra calls.
 
 ## Limits
 
@@ -70,14 +70,14 @@ H2 and the keys are in memory. We claim recovery only after **stopping and start
 
 ## Docker
 
-"On disk" is compressed plus unpacked. The Redis image is not pulled yet.
+"On disk" is compressed plus unpacked.
 
 | Image | Download | On disk |
 | --- | --- | --- |
 | `apache/kafka-native:3.9.2` (for development and testing) | 51 MB | 190 MB |
-| `redis:7.4-alpine` | 16 MB | 57 MB |
+| `redis:7.4-alpine` | 16 MB | 59 MB |
 | `testcontainers/ryuk:0.12.0` (test cleanup) | 12 MB | 29 MB |
-| **Total** | **about 79 MB** | **about 277 MB** |
+| **Total** | **about 79 MB** | **about 279 MB** |
 
 **Testcontainers (checked on Docker 29.8.2):** 1.19.8, the Spring Boot 3.3.5 default, **cannot connect**. **1.21.4** connects, so we use it.
 

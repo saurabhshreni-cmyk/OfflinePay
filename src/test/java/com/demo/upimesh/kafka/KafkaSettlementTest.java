@@ -9,8 +9,8 @@ import com.demo.upimesh.model.PaymentInstruction;
 import com.demo.upimesh.model.Transaction;
 import com.demo.upimesh.model.TransactionRepository;
 import com.demo.upimesh.service.DemoService;
-import com.demo.upimesh.service.IdempotencyService;
 import com.demo.upimesh.service.MeshSimulatorService;
+import com.demo.upimesh.service.PacketClaims;
 import com.demo.upimesh.service.PacketIntake;
 import com.demo.upimesh.service.SettlementService;
 import com.demo.upimesh.service.SimulationJournal;
@@ -19,6 +19,8 @@ import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AlterConfigOp;
 import org.apache.kafka.clients.admin.ConfigEntry;
 import org.apache.kafka.clients.admin.OffsetSpec;
+import org.apache.kafka.clients.consumer.CommitFailedException;
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.TopicPartition;
@@ -30,21 +32,29 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.context.annotation.Bean;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -68,20 +78,60 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
-/** The "kafka" profile against a real broker. Needs Docker; skipped when Docker is not available. */
+/** The "kafka" profile against a real Kafka and a real Redis. Needs Docker; skipped when Docker is not available. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"spring.datasource.url=jdbc:h2:mem:kafkaTests;DB_CLOSE_DELAY=-1",
                 // Ten times faster than the real 47 s; KafkaRetryDelaysTest checks the real delays.
-                "offlinepay.kafka.first-retry-delay-ms=100"})
+                "offlinepay.kafka.first-retry-delay-ms=100", "offlinepay.redis.claim-lease=3s"})
 @ActiveProfiles("kafka")
 @Testcontainers(disabledWithoutDocker = true)
 class KafkaSettlementTest {
     @Container
     static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka-native:3.9.2");
+    @Container
+    static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4-alpine")
+            .withExposedPorts(6379).withTmpFs(Map.of("/data", "rw"));
 
     @DynamicPropertySource
     static void kafka(DynamicPropertyRegistry registry) {
         registry.add("spring.kafka.bootstrap-servers", KAFKA::getBootstrapServers);
+        registry.add("spring.data.redis.host", REDIS::getHost);
+        registry.add("spring.data.redis.port", REDIS::getFirstMappedPort);
+    }
+
+    /** How many offset commits to refuse. The commit then never reaches Kafka, as in a crash just before it. */
+    private static final AtomicInteger COMMITS_TO_REFUSE = new AtomicInteger();
+
+    @TestConfiguration
+    static class RefusableCommits {
+        @Bean
+        static BeanPostProcessor refuseCommits() {
+            return new BeanPostProcessor() {
+                @Override
+                public Object postProcessAfterInitialization(Object bean, String name) {
+                    if (bean instanceof DefaultKafkaConsumerFactory<?, ?> factory) {
+                        factory.addPostProcessor(RefusableCommits::wrap);
+                    }
+                    return bean;
+                }
+            };
+        }
+
+        @SuppressWarnings("unchecked")
+        private static <K, V> Consumer<K, V> wrap(Consumer<K, V> real) {
+            return (Consumer<K, V>) Proxy.newProxyInstance(Consumer.class.getClassLoader(),
+                    new Class<?>[] {Consumer.class}, (proxy, method, args) -> {
+                        if (method.getName().equals("commitSync")
+                                && COMMITS_TO_REFUSE.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+                            throw new CommitFailedException("refused by the test");
+                        }
+                        try {
+                            return method.invoke(real, args);
+                        } catch (InvocationTargetException e) {
+                            throw e.getCause();
+                        }
+                    });
+        }
     }
 
     private static final Duration WAIT = Duration.ofSeconds(30);
@@ -93,7 +143,8 @@ class KafkaSettlementTest {
     @Autowired SimulationJournal journal;
     @Autowired ServerKeyHolder serverKey;
     @Autowired DemoSenderKeys senderKeys;
-    @Autowired IdempotencyService idempotency;
+    @Autowired PacketClaims claims;
+    @Autowired StringRedisTemplate redis;
     @Autowired AccountRepository accounts;
     @Autowired TransactionRepository transactions;
     @Autowired KafkaListenerEndpointRegistry listeners;
@@ -375,18 +426,74 @@ class KafkaSettlementTest {
         assertEquals(Map.of("INVALID", 1L), journal.snapshot().get("attempts"), "recorded once");
     }
 
+    /** The worker crashed after the claim and before the ledger row. Lease and delays are both a tenth of the real ones. */
+    @Test void claimOfACrashedWorkerEndsAndThePaymentSettlesBeforeTheDeadLetterTopic() throws Exception {
+        MeshPacket packet = payment("7.00");
+        assertTrue(claims.claim(hash(packet), "crashed-worker"));
+
+        intake.submit(packet, "bridge", 1);
+        awaitAllDone();
+
+        assertMovedOnce("7.00", 1);
+        long waited = transactions.findByPacketHash(hash(packet)).orElseThrow().getSettledAt().toEpochMilli()
+                - messagesFor(hash(packet)).get(0).timestamp();
+        assertTrue(waited > 2000, "it had to wait for the 3 s claim, but waited " + waited + " ms");
+        assertEquals(List.of(), messagesFor(deadLetterTopic, hash(packet)));
+        assertEquals(Map.of("SETTLED", 1L), journal.snapshot().get("attempts"));
+    }
+
+    @Test void databaseCommittedButOffsetNotCommittedIsADuplicateWithOneDebit() throws Exception {
+        MeshPacket packet = payment("11.00");
+        long committedBefore = committedCount();
+        COMMITS_TO_REFUSE.set(1);
+
+        intake.submit(packet, "bridge", 1);
+        awaitAllDone();
+
+        assertEquals(0, COMMITS_TO_REFUSE.get(), "one commit was refused");
+        assertEquals(committedBefore + 1, committedCount());
+        assertMovedOnce("11.00", 1);
+        assertEquals(Map.of("SETTLED", 1L, "DUPLICATE_DROPPED", 1L), journal.snapshot().get("attempts"),
+                "Kafka delivered the message again after the ledger row was written");
+        assertEquals(List.of(), messagesFor(deadLetterTopic, hash(packet)));
+    }
+
+    @Test void statusShowsTheLedgerFirstThenTheLastOutcomeInRedis() throws Exception {
+        MeshPacket good = payment("1.00");
+        MeshPacket forged = payment("1.00");
+        forged.setSignature("bm90LWEtc2lnbmF0dXJl");
+        assertEquals("PENDING", status(hash(good)));
+
+        intake.submit(good, "bridge", 1);
+        intake.submit(forged, "bridge", 1);
+        awaitAllDone();
+
+        assertEquals("SETTLED", status(hash(good)));
+        assertEquals("INVALID", status(hash(forged)));
+        redis.opsForValue().set("offlinepay:outcome:" + hash(good), "FAILED");
+        assertEquals("SETTLED", status(hash(good)), "the ledger wins over Redis");
+        assertTrue(redis.getExpire("offlinepay:outcome:" + hash(forged)) > 0, "outcomes expire");
+        redis.opsForValue().set("offlinepay:outcome:" + "c".repeat(64), "SETTLED");
+        assertEquals("PENDING", status("c".repeat(64)), "only the ledger can say SETTLED");
+        assertEquals(400, http.getForEntity("/api/bridge/status/nonsense", Map.class).getStatusCode().value());
+    }
+
+    private Object status(String packetHash) {
+        return http.getForEntity("/api/bridge/status/" + packetHash, Map.class).getBody().get("outcome");
+    }
+
     /** As when another worker holds the claim and has not settled yet: dropping the copy could lose the payment. */
     @Test void claimedPacketWithoutLedgerRowIsNotDropped() throws Exception {
         MeshPacket packet = payment("7.00");
         String hash = crypto.hashCiphertext(packet.getCiphertext());
-        assertTrue(idempotency.claim(hash));
+        assertTrue(claims.claim(hash, "other-worker"));
         intake.submit(packet, "bridge", 1);
 
-        Awaitility.await().during(Duration.ofSeconds(2)).atMost(WAIT)
+        Awaitility.await().during(Duration.ofSeconds(1)).atMost(WAIT)
                 .untilAsserted(() -> assertEquals(1, storedCount() - committedCount(), "must stay uncommitted"));
         assertMovedOnce("0.00", 0);
 
-        idempotency.release(hash);
+        claims.release(hash, "other-worker");
         awaitAllDone();
         assertMovedOnce("7.00", 1);
     }
