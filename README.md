@@ -226,7 +226,7 @@ What is and is not covered: [docs/PHASE7_RELIABILITY_MATRIX.md](docs/PHASE7_RELI
 
 ## Original project and attribution
 
-OfflinePay builds upon the educational demo [perryvegehan/UPI_Without_Internet](https://github.com/perryvegehan/UPI_Without_Internet) (Git author Pratyush Narain). OfflinePay substantially extends it — signed packets, replay and failure handling, a redesigned dashboard, the ML preview, tests and tooling. The original README is preserved in [docs/ORIGINAL_README.md](docs/ORIGINAL_README.md); the split between inherited and new work is in [docs/ATTRIBUTION.md](docs/ATTRIBUTION.md).
+OfflinePay builds upon the educational demo [perryvegehan/UPI_Without_Internet](https://github.com/perryvegehan/UPI_Without_Internet) (Git author Pratyush Narain). The original already had a 24-hour freshness check, a duplicate check and a unique packet hash. OfflinePay substantially extends it — signed packets, stronger replay protection, failure handling, a redesigned dashboard, the ML preview, tests and tooling. The original README is preserved in [docs/ORIGINAL_README.md](docs/ORIGINAL_README.md); the split between inherited and new work is in [docs/ATTRIBUTION.md](docs/ATTRIBUTION.md).
 
 ## License
 

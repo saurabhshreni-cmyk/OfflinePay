@@ -35,11 +35,15 @@ GitHub may display this repository's license as "Other" rather than "MIT" becaus
 **Inherited from the original project, then modified:** the Spring Boot application skeleton and build configuration, the
 domain model and repositories, the hybrid RSA-OAEP/AES-GCM crypto service, the idempotency service, the basic mesh
 simulator and virtual-device concept, the settlement service structure, the original dashboard template, and the original
-`IdempotencyConcurrencyTest`. The extent of change per inherited file is visible in this repository's Git history.
+`IdempotencyConcurrencyTest`. The original replay protection is inherited too: the 24-hour freshness check (with its limit
+for packets dated in the future), the in-memory duplicate check, and the unique packet hash in the database. The extent of change per inherited file is visible in this repository's Git history.
 
 **Added or substantially reworked for OfflinePay:**
 
-- Sender Ed25519 signatures, freshness checks, canonical-ciphertext replay protection, persisted packet-hash lookup
+- Sender Ed25519 signatures
+- Stronger replay protection on top of the inherited checks: the signature and freshness are checked before a packet is
+  remembered, so a forged copy cannot block the real one; the hash covers the decoded bytes, so a re-encoded copy counts
+  as the same packet; and the ledger is asked for the packet hash before settling
 - Correct `REJECTED` handling for insufficient funds; input validation and safe error responses
 - Serialized settlement, release of the duplicate claim when a settlement fails to commit, concurrency tests
 - Independent node connectivity/internet controls, delivery history and summary metrics
